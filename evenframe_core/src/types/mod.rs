@@ -25,7 +25,7 @@ use convert_case::{Case, Casing};
 pub use foreign_type_registry::ForeignTypeRegistry;
 pub use newtype::{DeclaredTypes, FieldOwner, NewtypeConfig, NewtypeKind, desugar_newtypes};
 #[cfg(feature = "surrealdb-types")]
-pub use record_link::RecordLink;
+pub use record_link::{BoxedRecordLink, RecordLink};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[cfg(feature = "schemadump")]
@@ -1415,8 +1415,11 @@ mod tests {
 
     #[test]
     fn test_field_type_record_link() {
-        let ft = FieldType::RecordLink(Box::new(FieldType::Other("User".to_string())));
-        assert!(matches!(ft, FieldType::RecordLink(_)));
+        let link = FieldType::RecordLink(Box::new(FieldType::Other("User".to_string())));
+        for written in ["RecordLink<User>", "BoxedRecordLink<User>"] {
+            let ty: syn::Type = syn::parse_str(written).expect("a type");
+            assert_eq!(FieldType::parse_syn_ty(&ty), link, "{written}");
+        }
     }
 
     #[test]

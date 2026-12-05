@@ -442,7 +442,10 @@ impl FieldType {
                 "Box" if type_args.len() == 1 => *parse(0),
                 "HashMap" if type_args.len() == 2 => FieldType::HashMap(parse(0), parse(1)),
                 "BTreeMap" if type_args.len() == 2 => FieldType::BTreeMap(parse(0), parse(1)),
-                "RecordLink" if type_args.len() == 1 => FieldType::RecordLink(parse(0)),
+                // A boxed link is the same link where it is stored and sent.
+                "RecordLink" | "BoxedRecordLink" if type_args.len() == 1 => {
+                    FieldType::RecordLink(parse(0))
+                }
                 "JsonText" if type_args.len() == 1 => FieldType::JsonText(parse(0)),
                 // A `FromText` of a type it cannot read does not compile.
                 "FromText" if type_args.len() == 1 => match TextFormKind::of(&parse(0)) {

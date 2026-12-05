@@ -77,7 +77,7 @@ pub fn build_all_configs(config: &ScanConfig) -> Result<AllConfigs> {
     );
 
     reject_scanned_record_link(&struct_configs, &enum_configs)?;
-    reject_scanned_text_forms(&struct_configs, &enum_configs, &newtype_configs)?;
+    reject_scanned_reserved_names(&struct_configs, &enum_configs, &newtype_configs)?;
 
     // Before the plugins, so a named payload gets the rules any struct gets.
     if config.struct_variants == StructVariants::Named {
@@ -189,12 +189,19 @@ fn reject_scanned_record_link(
     Ok(())
 }
 
-/// The names of evenframe's text-form types, which a field type naming one
+/// The names of evenframe's own field types, which a field type naming one
 /// always means.
-const TEXT_FORMS: [&str; 4] = ["FromText", "JsonText", "IsoDate", "EpochMillis"];
+const RESERVED_NAMES: [&str; 5] = [
+    "FromText",
+    "JsonText",
+    "IsoDate",
+    "EpochMillis",
+    "BoxedRecordLink",
+];
 
-/// A scanned type named after a text form would be read as evenframe's.
-fn reject_scanned_text_forms(
+/// A scanned type named after one of evenframe's field types would be read as
+/// evenframe's.
+fn reject_scanned_reserved_names(
     struct_configs: &BTreeMap<String, crate::types::StructConfig>,
     enum_configs: &BTreeMap<String, TaggedUnion>,
     newtype_configs: &BTreeMap<String, NewtypeConfig>,
@@ -212,11 +219,11 @@ fn reject_scanned_text_forms(
                 .values()
                 .map(|newtype| newtype.name.as_str()),
         )
-        .find(|name| TEXT_FORMS.contains(name));
+        .find(|name| RESERVED_NAMES.contains(name));
     match taken {
         Some(name) => Err(crate::error::EvenframeError::config(format!(
-            "a scanned type is named `{name}`, which is evenframe's text-form type of that \
-             name wherever a field names it. Rename it"
+            "a scanned type is named `{name}`, which is evenframe's type of that name \
+             wherever a field names it. Rename it"
         ))),
         None => Ok(()),
     }

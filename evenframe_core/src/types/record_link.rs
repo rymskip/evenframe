@@ -1,5 +1,6 @@
 //! A link from one record to another: the linked record's id, or the record
-//! itself where a query fetched it.
+//! itself where a query fetched it. `RecordLink` holds a fetched record inline,
+//! `BoxedRecordLink` on the heap; they read, write and map alike.
 
 use crate::traits::EvenframeTable;
 use crate::types::record_id::parse_record_id;
@@ -17,6 +18,42 @@ pub enum RecordLink<T: EvenframeTable> {
     Object(T),
 }
 
+/// A `RecordLink` whose fetched record is on the heap, for a link back to its
+/// own type, which an inline record would make infinitely large, or to a record
+/// large enough to bloat every struct holding the link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum BoxedRecordLink<T: EvenframeTable> {
+    Id(RecordId),
+    Object(Box<T>),
+}
+
+/// The two halves a link is built from, so both links share one reader.
+trait LinkParts<T>: Sized {
+    fn id(id: RecordId) -> Self;
+    fn object(record: T) -> Self;
+}
+
+impl<T: EvenframeTable> LinkParts<T> for RecordLink<T> {
+    fn id(id: RecordId) -> Self {
+        RecordLink::Id(id)
+    }
+
+    fn object(record: T) -> Self {
+        RecordLink::Object(record)
+    }
+}
+
+impl<T: EvenframeTable> LinkParts<T> for BoxedRecordLink<T> {
+    fn id(id: RecordId) -> Self {
+        BoxedRecordLink::Id(id)
+    }
+
+    fn object(record: T) -> Self {
+        BoxedRecordLink::Object(Box::new(record))
+    }
+}
+
 /// A fetched record is checked as the record; an id has nothing to check.
 impl<T: EvenframeTable + Validate> Validate for RecordLink<T> {
     fn validate(&self) -> Result<(), ValidationErrors> {
@@ -27,57 +64,86 @@ impl<T: EvenframeTable + Validate> Validate for RecordLink<T> {
     }
 }
 
+impl<T: EvenframeTable + Validate> Validate for BoxedRecordLink<T> {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        match self {
+            BoxedRecordLink::Id(_) => Ok(()),
+            BoxedRecordLink::Object(record) => record.validate(),
+        }
+    }
+}
+
 impl<'de, T> Deserialize<'de> for RecordLink<T>
 where
     T: EvenframeTable + DeserializeOwned,
 {
-    /// Reads the id as the SDK writes it or as `table:key` text, and an object
-    /// as the linked record. A fetched record with fields `T` does not have
-    /// falls back to its `id`.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let link_type = std::any::type_name::<T>();
-        let value = Value::deserialize(deserializer)?;
-        match &value {
-            Value::String(text) => parse_record_id(text)
-                .map(RecordLink::Id)
-                .map_err(|error| D::Error::custom(format!("RecordLink<{link_type}>: {error}"))),
-            Value::Object(fields) => {
-                let record_error = match T::deserialize(&value) {
-                    Ok(record) => return Ok(RecordLink::Object(record)),
-                    Err(error) => error,
-                };
-                let id_error = match RecordId::deserialize(&value) {
-                    Ok(id) => return Ok(RecordLink::Id(id)),
-                    Err(error) => error,
-                };
-                let fetched_id = match fields.get("id") {
-                    Some(Value::String(text)) => {
-                        parse_record_id(text).map_err(|error| error.to_string())
-                    }
-                    Some(id @ Value::Object(_)) => {
-                        RecordId::deserialize(id).map_err(|error| error.to_string())
-                    }
-                    _ => {
-                        return Err(D::Error::custom(format!(
-                            "RecordLink<{link_type}>: the object is neither the record \
-                             ({record_error}) nor a record id ({id_error})"
-                        )));
-                    }
-                };
-                fetched_id.map(RecordLink::Id).map_err(|error| {
-                    D::Error::custom(format!(
-                        "RecordLink<{link_type}>: the object is not the record \
-                         ({record_error}), and its id is not a record id: {error}"
-                    ))
-                })
-            }
-            other => Err(D::Error::custom(format!(
-                "RecordLink<{link_type}> must be a record id or the record, got {other}"
-            ))),
+        read_json(Value::deserialize(deserializer)?)
+    }
+}
+
+impl<'de, T> Deserialize<'de> for BoxedRecordLink<T>
+where
+    T: EvenframeTable + DeserializeOwned,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        read_json(Value::deserialize(deserializer)?)
+    }
+}
+
+/// Reads the id as the SDK writes it or as `table:key` text, and an object as
+/// the linked record. A fetched record with fields `T` does not have falls back
+/// to its `id`.
+fn read_json<T, Link, E>(value: Value) -> Result<Link, E>
+where
+    T: EvenframeTable + DeserializeOwned,
+    Link: LinkParts<T>,
+    E: Error,
+{
+    let link_type = std::any::type_name::<T>();
+    match &value {
+        Value::String(text) => parse_record_id(text)
+            .map(Link::id)
+            .map_err(|error| E::custom(format!("RecordLink<{link_type}>: {error}"))),
+        Value::Object(fields) => {
+            let record_error = match T::deserialize(&value) {
+                Ok(record) => return Ok(Link::object(record)),
+                Err(error) => error,
+            };
+            let id_error = match RecordId::deserialize(&value) {
+                Ok(id) => return Ok(Link::id(id)),
+                Err(error) => error,
+            };
+            let fetched_id = match fields.get("id") {
+                Some(Value::String(text)) => {
+                    parse_record_id(text).map_err(|error| error.to_string())
+                }
+                Some(id @ Value::Object(_)) => {
+                    RecordId::deserialize(id).map_err(|error| error.to_string())
+                }
+                _ => {
+                    return Err(E::custom(format!(
+                        "RecordLink<{link_type}>: the object is neither the record \
+                         ({record_error}) nor a record id ({id_error})"
+                    )));
+                }
+            };
+            fetched_id.map(Link::id).map_err(|error| {
+                E::custom(format!(
+                    "RecordLink<{link_type}>: the object is not the record \
+                     ({record_error}), and its id is not a record id: {error}"
+                ))
+            })
         }
+        other => Err(E::custom(format!(
+            "RecordLink<{link_type}> must be a record id or the record, got {other}"
+        ))),
     }
 }
 
@@ -101,27 +167,59 @@ where
     }
 
     fn from_value(value: surrealdb_types::Value) -> Result<Self, surrealdb_types::Error> {
-        match value {
-            surrealdb_types::Value::RecordId(id) => Ok(RecordLink::Id(id)),
-            surrealdb_types::Value::Object(object) => {
-                match T::from_value(surrealdb_types::Value::Object(object.clone())) {
-                    Ok(record) => Ok(RecordLink::Object(record)),
-                    Err(record_error) => match object.get("id") {
-                        Some(surrealdb_types::Value::RecordId(id)) => {
-                            Ok(RecordLink::Id(id.clone()))
-                        }
-                        _ => Err(record_error),
-                    },
-                }
-            }
-            record => T::from_value(record).map(RecordLink::Object),
+        read_surreal(value)
+    }
+}
+
+impl<T> SurrealValue for BoxedRecordLink<T>
+where
+    T: EvenframeTable + SurrealValue,
+{
+    fn kind_of() -> Kind {
+        RecordLink::<T>::kind_of()
+    }
+
+    fn is_value(value: &surrealdb_types::Value) -> bool {
+        RecordLink::<T>::is_value(value)
+    }
+
+    fn into_value(self) -> surrealdb_types::Value {
+        match self {
+            BoxedRecordLink::Id(id) => surrealdb_types::Value::RecordId(id),
+            BoxedRecordLink::Object(record) => (*record).into_value(),
         }
+    }
+
+    fn from_value(value: surrealdb_types::Value) -> Result<Self, surrealdb_types::Error> {
+        read_surreal(value)
+    }
+}
+
+/// Reads a record id as the id and anything else as the record; an object that
+/// is not the record but carries a record id reads as that id.
+fn read_surreal<T, Link>(value: surrealdb_types::Value) -> Result<Link, surrealdb_types::Error>
+where
+    T: EvenframeTable + SurrealValue,
+    Link: LinkParts<T>,
+{
+    match value {
+        surrealdb_types::Value::RecordId(id) => Ok(Link::id(id)),
+        surrealdb_types::Value::Object(object) => {
+            match T::from_value(surrealdb_types::Value::Object(object.clone())) {
+                Ok(record) => Ok(Link::object(record)),
+                Err(record_error) => match object.get("id") {
+                    Some(surrealdb_types::Value::RecordId(id)) => Ok(Link::id(id.clone())),
+                    _ => Err(record_error),
+                },
+            }
+        }
+        record => T::from_value(record).map(Link::object),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RecordLink;
+    use super::{BoxedRecordLink, RecordLink};
     use crate::traits::EvenframeTable;
     use serde::{Deserialize, Serialize};
     use serde_json::json;
@@ -226,6 +324,48 @@ mod tests {
         assert_eq!(
             RecordLink::<Author>::from_value(partial).expect("a partial record reads by its id"),
             RecordLink::Id(RecordId::new("author", "ada"))
+        );
+    }
+
+    /// A link back to its own type, which an inline `RecordLink` cannot hold.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
+    #[surreal(crate = "surrealdb_types")]
+    struct Seat {
+        id: RecordId,
+        reports_to: Option<BoxedRecordLink<Seat>>,
+    }
+
+    impl EvenframeTable for Seat {}
+
+    #[test]
+    fn a_boxed_link_reads_and_writes_as_a_link_does() {
+        let lead = Seat {
+            id: RecordId::new("seat", "lead"),
+            reports_to: None,
+        };
+        let fetched = BoxedRecordLink::Object(Box::new(lead.clone()));
+        let written = serde_json::to_value(&fetched).expect("serializes");
+        assert_eq!(
+            written,
+            serde_json::to_value(RecordLink::Object(lead.clone())).expect("serializes")
+        );
+        assert_eq!(
+            serde_json::from_value::<BoxedRecordLink<Seat>>(written).expect("reads"),
+            fetched
+        );
+        assert_eq!(
+            serde_json::from_value::<BoxedRecordLink<Seat>>(json!("seat:lead")).expect("reads"),
+            BoxedRecordLink::Id(RecordId::new("seat", "lead"))
+        );
+        assert!(serde_json::from_value::<BoxedRecordLink<Seat>>(json!(7)).is_err());
+
+        assert_eq!(
+            BoxedRecordLink::<Seat>::from_value(fetched.clone().into_value()).expect("reads"),
+            fetched
+        );
+        assert_eq!(
+            BoxedRecordLink::<Seat>::from_value(Value::RecordId(lead.id.clone())).expect("reads"),
+            BoxedRecordLink::Id(lead.id)
         );
     }
 }
