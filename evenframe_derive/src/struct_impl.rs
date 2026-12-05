@@ -316,6 +316,19 @@ pub fn generate_struct_impl(input: DeriveInput, pipeline: PipelineKind) -> Token
             });
         }
 
+        // Each field's config is built by its own function, so the config
+        // function's unoptimized stack frame does not grow with the field count.
+        let field_builders: Vec<syn::Ident> = (0..table_field_tokens.len())
+            .map(|position| quote::format_ident!("__evenframe_field_{position}"))
+            .collect();
+        let fields_tokens = quote! {
+            {
+                #( fn #field_builders() -> StructField { #table_field_tokens } )*
+                const FIELD_BUILDERS: &[fn() -> StructField] = &[ #(#field_builders),* ];
+                FIELD_BUILDERS.iter().map(|build_field| build_field()).collect()
+            }
+        };
+
         // Generate tokens for parsed attributes (shared between implementations)
         let struct_name = ident.to_string();
 
@@ -431,7 +444,7 @@ pub fn generate_struct_impl(input: DeriveInput, pipeline: PipelineKind) -> Token
                             table_name: #table_name.to_owned(),
                             struct_config: ::evenframe::types::StructConfig {
                                 struct_name: #struct_name.to_owned(),
-                                fields: vec![ #(#table_field_tokens),* ],
+                                fields: #fields_tokens,
                                 doccom: None,
                                 macroforge_derives: #macroforge_derives_tokens,
                                 annotations: #struct_annotations_tokens,
@@ -543,7 +556,7 @@ pub fn generate_struct_impl(input: DeriveInput, pipeline: PipelineKind) -> Token
                     pub fn static_struct_config() -> ::evenframe::types::StructConfig {
                         ::evenframe::types::StructConfig {
                             struct_name: #struct_name.to_owned(),
-                            fields: vec![ #(#table_field_tokens),* ],
+                            fields: #fields_tokens,
                             doccom: None,
                             macroforge_derives: #macroforge_derives_tokens,
                             annotations: #struct_annotations_tokens,
