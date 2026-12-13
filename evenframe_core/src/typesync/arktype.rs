@@ -791,8 +791,8 @@ fn number_steps(validator: &NumberValidator) -> Vec<Step> {
 
 /// Milliseconds since the epoch for a date bound.
 fn date_millis(bound: &str) -> Result<i64> {
-    bounds::date(bound)
-        .map(|instant| instant.timestamp_millis())
+    bounds::date_seconds(bound)
+        .map(|seconds| seconds * 1000)
         .map_err(EvenframeError::config)
 }
 

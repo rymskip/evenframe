@@ -2,13 +2,13 @@ version: 7
 platforms:
 - name: linux-64
   virtual-packages:
-  - __unix=0=0
+  - __unix=0
   - __linux=4.18
   - __glibc=2.28
   - __archspec=0=x86_64
 - name: osx-64
   virtual-packages:
-  - __unix=0=0
+  - __unix=0
   - __osx=13.0
   - __archspec=0=x86_64
 environments:
@@ -19,6 +19,7 @@ environments:
     packages:
       linux-64:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/cargo-deny-0.22.3-hf19af3b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/cargo-insta-1.49.0-hf19af3b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/deno-2.9.8-h6046fbb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/flatbuffers-25.12.19-hee9eb32_0.conda
@@ -44,6 +45,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://prefix.dev/rymskip/theedstow/linux-64/rustup-1.29.3-h41f06ac_0.conda
       osx-64:
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/cargo-deny-0.22.3-ha493ad3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/cargo-insta-1.49.0-he704061_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/deno-2.9.8-h071200e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/flatbuffers-25.12.19-h484783a_0.conda
@@ -70,6 +72,18 @@ packages:
     - _openmp_mutex >=4.5
   size: 28948
   timestamp: 1770939786096
+- conda: https://conda.anaconda.org/conda-forge/linux-64/cargo-deny-0.22.3-hf19af3b_0.conda
+  sha256: f5b357d6e0ad64abfef84ac867776d5009e27f7fe6e6428a3fff8819aab5f748
+  md5: cfd4b82fc25ab76e0d8555f72741e76c
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  - libgcc >=15
+  constrains:
+  - __glibc >=2.17
+  license: Apache-2.0 OR MIT
+  run_exports: {}
+  size: 4587691
+  timestamp: 1796300624988
 - conda: https://conda.anaconda.org/conda-forge/linux-64/cargo-insta-1.49.0-hf19af3b_0.conda
   sha256: 307789668bba5a9626cc95c2715d2b48ad024a984db7daec0b7c40207553a3e1
   md5: 2113c7475265cd5e5880a8c865996abe
@@ -397,6 +411,17 @@ packages:
   run_exports: {}
   size: 123617
   timestamp: 1795239311426
+- conda: https://conda.anaconda.org/conda-forge/osx-64/cargo-deny-0.22.3-ha493ad3_0.conda
+  sha256: 03aef5b1e765e73070b89c01799b19ad7791f2f27e0ff23089c688df4a0e315b
+  md5: 95366ebd4a0fa195675fdf4b6531de22
+  depends:
+  - __osx >=11.0
+  constrains:
+  - __osx >=11.0
+  license: Apache-2.0 OR MIT
+  run_exports: {}
+  size: 4545709
+  timestamp: 1796300741390
 - conda: https://conda.anaconda.org/conda-forge/osx-64/cargo-insta-1.49.0-he704061_0.conda
   sha256: 85bd8cffe8f23f62ae3e2fd471185c8b2bcac9d06950402c853d21105576f33b
   md5: 9bfd089486358b4e6c0d8007b48f3078

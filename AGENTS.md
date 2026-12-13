@@ -8,11 +8,15 @@ synchronization with SurrealDB.
 - `evenframe_core/`: core logic: config, schemasync, typesync, logging macros.
 - `evenframe_derive/`: procedural macros used by the core/CLI crates.
 - `tooling/`: the repo's task runner (`cargo run -p tooling -- verify`, `test`, `snapshot`, `generated`, `bump`), plus:
-  - `verify` applies the formatter and clippy's machine-applicable fixes before it checks; `--check` leaves the tree as it is and only reports. It records each run's progress in `.verify/<id>.json`; `--pipeline a,b` runs the named steps in order and `--resume [id]` reruns every step a run (the latest by default) did not pass.
-  - `tooling/derive_check/`: the derive in a crate depending only on `evenframe`, tested without features, with `metadata` and with `surrealdb-types`.
+  - `verify` runs the steps reached by what changed since the branch left `origin/main` (`--base <ref>` for another, `--full` for every step), printing each with the file behind it. `tooling/src/verify/scope.rs` maps paths to steps; a path with no rule, such as a manifest or lockfile, runs everything.
+    - It applies the formatter, and clippy's machine-applicable fixes where clippy refuses the tree; `--check` only reports.
+    - It stops at the first failure unless `--keep-going`. `--retry` then runs what the latest run has not passed; `--resume` does the same but leaves the failed steps failed. A pass is kept only while the files that reach its step are unchanged. Progress is in `.verify/<id>.json`.
+    - `--pipeline a,b` runs the named steps in order, whatever changed.
+    - `advisories` runs `cargo deny` over both lockfiles. `deny.toml` ignores only what no update fixes, each with its reason.
+  - `tooling/derive_check/`: the derive in a crate depending only on `evenframe`, tested without features, with `metadata` and with `surrealdb-types`. `tests/ui/` holds what the derive must accept and refuse, here because trybuild rebuilds the dependencies of the crate it runs in.
   - `tooling/tests_macros/`: the `gen_tests!` macro that turns snapshot spec files into tests.
   - `tooling/generated_check/`: the deno project that type-checks generated TypeScript.
-  - `tooling/testground/`: an Axum app with its own workspace and test plugins, the subject of the e2e suite (`cargo run -p tooling -- test --e2e`).
+  - `tooling/testground/`: an Axum app, the subject of the e2e suite (`pixi run test-e2e`). The suite needs no server: it serves SurrealDB's in-memory engine over HTTP itself (`tests/e2e/support/server.rs`). `test_plugins/` is a workspace of its own, built for WASM by the tests.
 - `target/`: build artifacts (ignored). Debug log files go to the directory `EVENFRAME_LOG_DIR` names, and nowhere while it is unset.
 
 `evenframe_core` features: with none, it builds only what `evenframe_derive`
@@ -126,6 +130,9 @@ outputs = [
 - `tokio`: async runtime
 - `tracing`: structured logging (`RUST_LOG=debug` for verbose output)
 
+## Toolchain
+`rust-toolchain.toml` pins a nightly for Cranelift, which builds the dependencies of a dev build, and for one feature resolution across the workspace. `.cargo/config.toml` holds both settings, the trait solver SurrealDB needs on nightly, and the crates that stay on LLVM, each with its reason. The published crates build on stable: `unstable_features` is denied, and clippy refuses a standard library item newer than the `msrv` in `clippy.toml`.
+
 ## Coding Style & Naming Conventions
 - Rust idioms; 4-space indentation; keep Clippy clean (`-D warnings`).
 - Names: `snake_case` for modules/functions, `CamelCase` for types, `SCREAMING_SNAKE_CASE` for consts.
@@ -134,7 +141,8 @@ outputs = [
 ## Testing Guidelines
 - Place unit tests inline with modules using `#[cfg(test)]` and `#[test]`.
 - Name tests descriptively (e.g., `parses_config_with_defaults`).
-- Every test build uses one feature resolution, `--workspace --all-features`, the one clippy checks. Narrow a run with a test name or `--test <target>` (`cargo test --workspace --all-features <name>`), never `-p` or `--features`: Cargo unifies a dependency's features only within one invocation, so another selection rebuilds the whole dependency tree.
+- Every test build uses one feature resolution, `--workspace --all-features`, the one clippy checks. Narrow a run with a test name or `--test <target>` (`cargo test --workspace --all-features <name>`), never `--features`, which builds another set of dependencies.
+- Every integration test binary links SurrealDB, so a new suite is a module of its crate's existing one (`tests/integration/`, `tests/derive/`, `tests/e2e/`), not a new file in `tests/`. The derive's tests are in `evenframe/tests/derive/`: Cargo builds a proc-macro crate's dev-dependencies for the host, so any in `evenframe_derive` would compile SurrealDB a second time.
 
 ## Commit & Pull Request Guidelines
 - Commits: `type(scope): subject` in the imperative mood. Example: `fix(typesync): name each struct variant's fields after the variant`.

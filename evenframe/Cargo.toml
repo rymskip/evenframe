@@ -24,6 +24,23 @@ name = "cli"
 path = "tests/cli.rs"
 required-features = ["cli"]
 
+# The derive's tests. They are here because Cargo builds a proc-macro crate's
+# dev-dependencies for the host, a second copy of every one this crate has.
+[[test]]
+name = "derive"
+path = "tests/derive/main.rs"
+required-features = ["metadata", "schemasync"]
+
+[[test]]
+name = "surreal_keys"
+path = "tests/surreal_keys.rs"
+required-features = ["metadata", "schemasync"]
+
+[[test]]
+name = "surreal_value"
+path = "tests/surreal_value.rs"
+required-features = ["metadata", "schemasync"]
+
 [features]
 # Default includes the CLI feature set, which the evenframe binary needs.
 # Library consumers use `default-features = false` and pick only what they
@@ -130,9 +147,10 @@ yaml_serde = { version = "0.10.7", optional = true }
 [dev-dependencies]
 insta = { workspace = true, features = ["filters"] }
 tempfile = "3.27"
-mockall = "0.15"
-proptest = "1.12"
-pretty_assertions = "1.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { workspace = true }
+surrealdb = { version = "4.0.1", features = ["kv-mem"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

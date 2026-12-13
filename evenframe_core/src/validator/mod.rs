@@ -1,4 +1,5 @@
 pub mod bounds;
+pub mod instant;
 pub mod keywords;
 pub mod morph;
 pub mod portable_regex;
@@ -523,7 +524,7 @@ pub enum MockValue<'a> {
     /// ultimately emitted as `duration::from_nanos(...)`, so this is the
     /// canonical unit for cross-validator comparison.
     DurationNanos(i128),
-    Date(chrono::NaiveDate),
+    Date(jiff::civil::Date),
     ArrayLen(usize),
 }
 
@@ -1727,9 +1728,9 @@ mod tests {
             "2024-01-01".into(),
             "2024-12-31".into(),
         ));
-        let inside = chrono::NaiveDate::from_ymd_opt(2024, 6, 1).unwrap();
-        let before = chrono::NaiveDate::from_ymd_opt(2023, 12, 31).unwrap();
-        let after = chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        let inside = jiff::civil::date(2024, 6, 1);
+        let before = jiff::civil::date(2023, 12, 31);
+        let after = jiff::civil::date(2025, 1, 1);
         assert!(v.matches(&MockValue::Date(inside)));
         assert!(!v.matches(&MockValue::Date(before)));
         assert!(!v.matches(&MockValue::Date(after)));

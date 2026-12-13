@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "decimal_override"
 version = "0.1.0"

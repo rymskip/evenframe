@@ -1146,8 +1146,8 @@ mod tests {
         let sorted = sort_tables_by_dependencies(&tables, &BTreeMap::new(), &BTreeMap::new());
 
         assert_eq!(sorted.len(), 2);
-        assert!(sorted.contains(&"user".to_string()));
-        assert!(sorted.contains(&"post".to_string()));
+        assert!(sorted.iter().any(|name| name == "user"));
+        assert!(sorted.iter().any(|name| name == "post"));
     }
 
     #[test]
@@ -1245,8 +1245,8 @@ mod tests {
 
         // Both should be in the result (circular deps are handled via SCC)
         assert_eq!(sorted.len(), 2);
-        assert!(sorted.contains(&"A".to_string()));
-        assert!(sorted.contains(&"B".to_string()));
+        assert!(sorted.iter().any(|name| name == "A"));
+        assert!(sorted.iter().any(|name| name == "B"));
     }
 
     // ==================== collect_field_type_dependencies Tests ====================

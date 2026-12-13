@@ -7,7 +7,8 @@
 //! both, so Rust runs it through `fancy-regex`. Keywords ArkType defines by
 //! predicate are Rust functions here.
 
-use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, Utc};
+use super::instant::Instant;
+use jiff::civil::{Date, Time};
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
@@ -375,51 +376,64 @@ pub fn parse_epoch_millis(value: &str) -> Option<i64> {
 /// A date without a time is midnight UTC, as in JavaScript. A date-time
 /// without an offset is also taken as UTC; JavaScript would use the local
 /// time zone.
-pub fn parse_date(value: &str) -> Option<DateTime<Utc>> {
+pub fn parse_date(value: &str) -> Option<Instant> {
     if let Some(date) = parse_date_only(value) {
-        return Some(date.and_time(NaiveTime::MIN).and_utc());
+        return Some(Instant::midnight(date));
     }
     if let Some(instant) = parse_date_time(value) {
         return Some(instant);
     }
-    DateTime::parse_from_rfc2822(value)
-        .ok()
-        .map(|instant| instant.with_timezone(&Utc))
+    let instant = jiff::fmt::rfc2822::parse(value).ok()?.timestamp();
+    Some(Instant::new(instant.as_second(), 0))
 }
 
 /// The ECMAScript date time string format: a date form, `T`, `HH:mm` with
 /// optional seconds and fraction, then `Z`, `+HH:mm`, `-HH:mm` or nothing.
-fn parse_date_time(value: &str) -> Option<DateTime<Utc>> {
+fn parse_date_time(value: &str) -> Option<Instant> {
     let (date_part, time_part) = value.split_once('T')?;
     let date = parse_date_only(date_part)?;
     let (clock, offset) = split_offset(time_part)?;
+    let clock = nanosecond_clock(clock);
     let time = ["%H:%M", "%H:%M:%S", "%H:%M:%S%.f"]
         .into_iter()
-        .find_map(|format| NaiveTime::parse_from_str(clock, format).ok())?;
-    date.and_time(time).and_utc().checked_sub_signed(offset)
+        .find_map(|format| Time::strptime(format, clock).ok())?;
+    Some(Instant::utc(date.to_datetime(time)).minutes_before(offset))
 }
 
-/// Splits a trailing `Z` or `±HH:mm` offset from a time.
-fn split_offset(time: &str) -> Option<(&str, TimeDelta)> {
+/// `clock` without the digits of its fraction past nanoseconds, which a
+/// JavaScript `Date` drops and jiff refuses.
+fn nanosecond_clock(clock: &str) -> &str {
+    let past_nanoseconds = clock.split_once('.').and_then(|(_, fraction)| {
+        let (_, rest) = fraction.split_at_checked(9)?;
+        fraction
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| clock.strip_suffix(rest))?
+    });
+    past_nanoseconds.unwrap_or(clock)
+}
+
+/// Splits a trailing `Z` or `±HH:mm` offset, in minutes, from a time.
+fn split_offset(time: &str) -> Option<(&str, i32)> {
     if let Some(clock) = time.strip_suffix('Z') {
-        return Some((clock, TimeDelta::zero()));
+        return Some((clock, 0));
     }
     let Some(sign_index) = time.len().checked_sub(6) else {
-        return Some((time, TimeDelta::zero()));
+        return Some((time, 0));
     };
     let (clock, offset) = time.split_at_checked(sign_index)?;
     let sign = match offset.as_bytes().first() {
         Some(b'+') => 1,
         Some(b'-') => -1,
-        _ => return Some((time, TimeDelta::zero())),
+        _ => return Some((time, 0)),
     };
     let (hours, minutes) = offset.get(1..)?.split_once(':')?;
-    let hours: i64 = fixed_width_number(hours, 2)?;
-    let minutes: i64 = fixed_width_number(minutes, 2)?;
+    let hours: i32 = fixed_width_number(hours, 2)?;
+    let minutes: i32 = fixed_width_number(minutes, 2)?;
     if hours > 23 || minutes > 59 {
         return None;
     }
-    Some((clock, TimeDelta::minutes(sign * (hours * 60 + minutes))))
+    Some((clock, sign * (hours * 60 + minutes)))
 }
 
 /// `part` as a number, when it is exactly `width` ASCII digits.
@@ -432,20 +446,22 @@ fn fixed_width_number<T: std::str::FromStr>(part: &str, width: usize) -> Option<
 }
 
 /// The ECMAScript date-only forms: `YYYY`, `YYYY-MM` and `YYYY-MM-DD`.
-fn parse_date_only(value: &str) -> Option<NaiveDate> {
+fn parse_date_only(value: &str) -> Option<Date> {
     let parts: Vec<&str> = value.split('-').collect();
     match parts.as_slice() {
-        [year] => NaiveDate::from_ymd_opt(fixed_width_number(year, 4)?, 1, 1),
-        [year, month] => NaiveDate::from_ymd_opt(
+        [year] => Date::new(fixed_width_number(year, 4)?, 1, 1).ok(),
+        [year, month] => Date::new(
             fixed_width_number(year, 4)?,
             fixed_width_number(month, 2)?,
             1,
-        ),
-        [year, month, day] => NaiveDate::from_ymd_opt(
+        )
+        .ok(),
+        [year, month, day] => Date::new(
             fixed_width_number(year, 4)?,
             fixed_width_number(month, 2)?,
             fixed_width_number(day, 2)?,
-        ),
+        )
+        .ok(),
         _ => None,
     }
 }
@@ -454,11 +470,12 @@ fn parse_date_only(value: &str) -> Option<NaiveDate> {
 mod tests {
     use super::{
         ALPHA, ALPHANUMERIC, BASE64, BASE64_URL, CAPITALIZED, CREDIT_CARD, DIGITS, EMAIL, HEX,
-        INTEGER, IPV4, IPV6, LOWER, NUMERIC, Regex, SEMVER, UPPER, UUID, capitalize, is_alpha,
-        is_credit_card, is_digits, is_email, is_epoch, is_integer, is_ipv4, is_ipv6, is_iso_8601,
-        is_numeric, is_trimmed, is_uuid, is_uuid_version, js_length, parse_date,
+        INTEGER, IPV4, IPV6, Instant, LOWER, NUMERIC, Regex, SEMVER, UPPER, UUID, capitalize,
+        is_alpha, is_credit_card, is_digits, is_email, is_epoch, is_integer, is_ipv4, is_ipv6,
+        is_iso_8601, is_numeric, is_trimmed, is_uuid, is_uuid_version, js_length, parse_date,
         parse_safe_integer, trim, trimmed_pattern,
     };
+    use jiff::civil::date;
 
     #[test]
     fn integer_and_numeric_follow_arktype_well_formedness() {
@@ -537,15 +554,23 @@ mod tests {
     #[test]
     fn dates_and_epochs_parse_like_javascript() {
         assert_eq!(
-            parse_date("2024-02-29").map(|instant| instant.to_rfc3339()),
-            Some("2024-02-29T00:00:00+00:00".to_string())
+            parse_date("2024-02-29"),
+            Some(Instant::midnight(date(2024, 2, 29)))
         );
         assert!(parse_date("2024-02-30").is_none());
         assert_eq!(
-            parse_date("2024-02-29T10:15+02:00").map(|instant| instant.to_rfc3339()),
-            Some("2024-02-29T08:15:00+00:00".to_string())
+            parse_date("2024-02-29T10:15+02:00"),
+            Some(Instant::utc(date(2024, 2, 29).at(8, 15, 0, 0)))
         );
-        assert!(parse_date("Thu, 29 Feb 2024 10:15:00 +0000").is_some());
+        assert_eq!(
+            parse_date("Thu, 29 Feb 2024 10:15:00 -0230"),
+            Some(Instant::utc(date(2024, 2, 29).at(12, 45, 0, 0)))
+        );
+        assert!(parse_date("9999-12-31T23:59:59.999Z").is_some());
+        let nanoseconds = parse_date("2024-02-29T10:15:07.123456789Z");
+        assert!(nanoseconds.is_some());
+        assert_eq!(parse_date("2024-02-29T10:15:07.1234567891Z"), nanoseconds);
+        assert_eq!(parse_date("2024-02-29T10:15:07.1234567891x"), None);
         assert!(is_epoch("8640000000000000"));
         assert!(!is_epoch("8640000000000001"));
         assert_eq!(parse_safe_integer("9007199254740992"), None);

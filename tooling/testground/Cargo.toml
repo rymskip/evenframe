@@ -2,25 +2,18 @@
 name = "testground"
 version = "0.1.4"
 edition = "2024"
+publish = false
 authors = ["Jakob Lochinski"]
 description = "A test application exercising Evenframe through Axum"
 
-# Empty workspace to exclude from parent workspace
-[workspace]
-
-[lints.clippy]
-wildcard_imports = "deny"
-enum_glob_use = "deny"
-
-[features]
-default = []
-wasm-plugins = ["evenframe_core/wasm-plugins"]
+[lints]
+workspace = true
 
 [dependencies]
 # Evenframe dependencies
 evenframe = { path = "../../evenframe", features = ["metadata", "schemasync"] }
 evenframe_derive = { path = "../../evenframe_derive" }
-evenframe_core = { path = "../../evenframe_core" }
+evenframe_core = { path = "../../evenframe_core", features = ["wasm-plugins"] }
 
 # Web framework
 axum = { version = "0.8", features = ["macros"] }
@@ -39,7 +32,6 @@ surrealdb-types = "4.0.1"
 
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
 url = "2"
 
 [dev-dependencies]
@@ -48,3 +40,6 @@ tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
 protox = "0.10"
 surrealdb = { version = "4.0.1", features = ["kv-mem", "protocol-http"] }
+# The embedded database the CLI tests connect to over HTTP.
+surrealdb-core = { version = "4.0.1", default-features = false, features = ["kv-mem"] }
+surrealdb-rpc = "4.0.1"

@@ -243,7 +243,12 @@ mod tests {
         let user_group_idx = plan.type_to_group[&"User".to_string()];
         let user_group = &plan.groups[user_group_idx];
         assert_eq!(user_group.primary_type, "User");
-        assert!(user_group.co_located_types.contains(&"Address".to_string()));
+        assert!(
+            user_group
+                .co_located_types
+                .iter()
+                .any(|name| name == "Address")
+        );
     }
 
     #[test]

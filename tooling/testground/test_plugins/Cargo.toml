@@ -1,0 +1,12 @@
+# The plugins build for WASM, apart from the crates that load them.
+[workspace]
+members = [
+    "complex_rule",
+    "decimal_override",
+    "hello_plugin",
+    "macroforge_derive",
+    "stress_test",
+    "synthetic_test",
+    "test_user",
+]
+resolver = "3"

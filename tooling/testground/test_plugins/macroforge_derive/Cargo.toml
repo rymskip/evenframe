@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "macroforge_derive"
 version = "0.1.0"

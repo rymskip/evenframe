@@ -1,3 +1,6 @@
 # Flag every glob import, including `use super::*` in test modules and
 # prelude imports, which `wildcard_imports` otherwise exempts.
 warn-on-all-wildcard-imports = true
+# The stable release the published crates build on: `incompatible_msrv`
+# refuses a newer standard library item.
+msrv = "1.100.0"

@@ -4,13 +4,14 @@
 //! meets each bound its inner type meets.
 
 use super::bounds::{self, Decimal};
+use super::instant::Instant;
 use super::keywords;
 use super::morph::{StringMorph, round_to};
 use super::{
     ArrayValidator, BigDecimalValidator, BigIntValidator, DateValidator, DurationValidator,
     NumberValidator, StringValidator,
 };
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -502,35 +503,44 @@ pub fn unique_items<A: UniqueTarget + ?Sized>(value: &mut A) -> Result<(), Rejec
 /// would hold.
 pub trait InstantValue {
     /// `None` when the value is not a valid date.
-    fn instant(&self) -> Option<DateTime<Utc>>;
+    fn instant(&self) -> Option<Instant>;
 }
 
 impl<Tz: TimeZone> InstantValue for DateTime<Tz> {
-    fn instant(&self) -> Option<DateTime<Utc>> {
-        Some(self.with_timezone(&Utc))
+    fn instant(&self) -> Option<Instant> {
+        Some(Instant::new(
+            self.timestamp(),
+            self.timestamp_subsec_nanos(),
+        ))
     }
 }
 
 impl InstantValue for NaiveDateTime {
-    fn instant(&self) -> Option<DateTime<Utc>> {
-        Some(self.and_utc())
+    fn instant(&self) -> Option<Instant> {
+        self.and_utc().instant()
     }
 }
 
 impl InstantValue for NaiveDate {
-    fn instant(&self) -> Option<DateTime<Utc>> {
-        Some(self.and_time(NaiveTime::MIN).and_utc())
+    fn instant(&self) -> Option<Instant> {
+        self.and_time(NaiveTime::MIN).instant()
+    }
+}
+
+impl InstantValue for jiff::civil::Date {
+    fn instant(&self) -> Option<Instant> {
+        Some(Instant::midnight(*self))
     }
 }
 
 impl InstantValue for str {
-    fn instant(&self) -> Option<DateTime<Utc>> {
+    fn instant(&self) -> Option<Instant> {
         keywords::parse_date(self)
     }
 }
 
 impl InstantValue for String {
-    fn instant(&self) -> Option<DateTime<Utc>> {
+    fn instant(&self) -> Option<Instant> {
         keywords::parse_date(self)
     }
 }
@@ -539,7 +549,7 @@ impl<N: Newtype> InstantValue for N
 where
     N::Inner: InstantValue,
 {
-    fn instant(&self) -> Option<DateTime<Utc>> {
+    fn instant(&self) -> Option<Instant> {
         self.inner().instant()
     }
 }
@@ -551,28 +561,25 @@ pub fn check_date<D: InstantValue + ?Sized>(
     let instant = value
         .instant()
         .ok_or_else(|| Rejection::expected("a valid date"))?;
+    let midnight = |date: &str| bound(bounds::date(date)).map(Instant::midnight);
     match validator {
         DateValidator::ValidDate => Ok(()),
         DateValidator::GreaterThanDate(start) => {
-            require(instant > bound(bounds::date(start))?, || {
-                format!("after {start}")
-            })
+            require(instant > midnight(start)?, || format!("after {start}"))
         }
         DateValidator::GreaterThanOrEqualToDate(start) => {
-            require(instant >= bound(bounds::date(start))?, || {
+            require(instant >= midnight(start)?, || {
                 format!("on or after {start}")
             })
         }
-        DateValidator::LessThanDate(end) => require(instant < bound(bounds::date(end))?, || {
-            format!("before {end}")
-        }),
+        DateValidator::LessThanDate(end) => {
+            require(instant < midnight(end)?, || format!("before {end}"))
+        }
         DateValidator::LessThanOrEqualToDate(end) => {
-            require(instant <= bound(bounds::date(end))?, || {
-                format!("on or before {end}")
-            })
+            require(instant <= midnight(end)?, || format!("on or before {end}"))
         }
         DateValidator::BetweenDate(start, end) => {
-            let range = bound(bounds::date(start))?..=bound(bounds::date(end))?;
+            let range = midnight(start)?..=midnight(end)?;
             require(range.contains(&instant), || {
                 format!("between {start} and {end}")
             })
@@ -851,9 +858,10 @@ pub fn check_duration<D: DurationValue + ?Sized>(
 mod tests {
     use super::{
         BigDecimalValidator, DateValidator, DurationValidator, NumberValidator, StringMorph,
-        TimeZone, Utc, check_date, check_decimal, check_duration, check_number, clamp_number,
-        decimal_places, morph_string, round_number, sort_items, unique_items,
+        check_date, check_decimal, check_duration, check_number, clamp_number, decimal_places,
+        morph_string, round_number, sort_items, unique_items,
     };
+    use chrono::TimeZone;
     use ordered_float::OrderedFloat;
 
     #[test]
@@ -914,7 +922,7 @@ mod tests {
 
     #[test]
     fn dates_compare_as_instants() {
-        let noon = Utc.with_ymd_and_hms(2024, 1, 1, 12, 0, 0).unwrap();
+        let noon = chrono::Utc.with_ymd_and_hms(2024, 1, 1, 12, 0, 0).unwrap();
         let after = DateValidator::GreaterThanDate("2024-01-01".into());
         assert!(check_date(&noon, &after).is_ok());
         assert!(check_date("2023-12-31", &after).is_err());

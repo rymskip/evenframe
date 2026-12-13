@@ -9,11 +9,17 @@ use crate::error::EvenframeError;
 #[cfg(feature = "mockmake")]
 use crate::schemasync::mockmake::field_value::FieldValueGenerator;
 #[cfg(feature = "mockmake")]
-use crate::schemasync::mockmake::{Mockmaker, format::Format, mock_format::MockFormat};
+use crate::schemasync::mockmake::{
+    Mockmaker,
+    format::{Format, days_after},
+    mock_format::MockFormat,
+};
 #[cfg(feature = "mockmake")]
 use crate::types::{FieldType, StructField};
 #[cfg(feature = "mockmake")]
-use chrono::{Duration, NaiveDate, Utc};
+use jiff::civil::Date;
+#[cfg(feature = "mockmake")]
+use jiff::{SignedDuration, Timestamp};
 #[cfg(feature = "mockmake")]
 use rand::RngExt;
 
@@ -161,7 +167,7 @@ pub(crate) fn date_kind(field: &StructField) -> Option<DateKind> {
 
 /// The first day of generated date sequences and ranges.
 #[cfg(feature = "mockmake")]
-const BASE_DATE: NaiveDate = NaiveDate::from_ymd_opt(2024, 1, 1).expect("2024-01-01 is a date");
+const BASE_DATE: Date = Date::constant(2024, 1, 1);
 
 #[cfg(feature = "mockmake")]
 pub(crate) fn coordinated_literal(field: &StructField, raw: &str) -> String {
@@ -396,17 +402,21 @@ impl Mockmaker<'_> {
             return BTreeMap::new();
         };
         let kind = date_kind(first_field);
-        let now = Utc::now();
+        let now = Timestamp::now();
         let base: f64 = rand::rng().random_range(0.0..100.0);
         let step = |position: usize| {
             let position = position as i64;
             match increment {
-                CoordinateIncrement::Days(days) => Duration::days(i64::from(*days) * position),
-                CoordinateIncrement::Hours(hours) => Duration::hours(i64::from(*hours) * position),
-                CoordinateIncrement::Minutes(minutes) => {
-                    Duration::minutes(i64::from(*minutes) * position)
+                CoordinateIncrement::Days(days) => {
+                    SignedDuration::from_hours(i64::from(*days) * position * 24)
                 }
-                CoordinateIncrement::Numeric(_) => Duration::zero(),
+                CoordinateIncrement::Hours(hours) => {
+                    SignedDuration::from_hours(i64::from(*hours) * position)
+                }
+                CoordinateIncrement::Minutes(minutes) => {
+                    SignedDuration::from_mins(i64::from(*minutes) * position)
+                }
+                CoordinateIncrement::Numeric(_) => SignedDuration::ZERO,
             }
         };
         fields
@@ -415,7 +425,9 @@ impl Mockmaker<'_> {
             .map(|(position, field)| {
                 let value = match (kind, increment) {
                     (Some(DateKind::Date), _) => (BASE_DATE + step(position)).to_string(),
-                    (Some(DateKind::DateTime), _) => (now + step(position)).to_rfc3339(),
+                    (Some(DateKind::DateTime), _) => (now + step(position))
+                        .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
+                        .to_string(),
                     (None, CoordinateIncrement::Numeric(amount)) => {
                         (base + amount * position as f64).to_string()
                     }
@@ -676,8 +688,8 @@ impl Mockmaker<'_> {
                 let start_offset = (index * 7) as i64; // Weekly intervals
                 let duration_days = 14; // 2 week duration
 
-                let start = base + Duration::days(start_offset);
-                let end = start + Duration::days(duration_days);
+                let start = days_after(base, start_offset);
+                let end = days_after(start, duration_days);
 
                 let mut values = BTreeMap::new();
                 values.insert(start_date.clone(), start.to_string());

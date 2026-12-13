@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "synthetic_test"
 version = "0.1.0"
@@ -10,9 +8,3 @@ crate-type = ["cdylib"]
 
 [dependencies]
 evenframe_plugin = { path = "../../../../evenframe_plugin" }
-
-[profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
-strip = true
