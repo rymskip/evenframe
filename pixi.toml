@@ -7,7 +7,6 @@ version = "0.1.0"
 
 [tasks]
 verify = "cargo run -p tooling -- verify"
-verify-fast = "cargo run -p tooling -- verify --fail-fast"
 test = "cargo run -p tooling -- test"
 test-snapshot = "cargo run -p tooling -- test --snapshot"
 test-e2e = "cargo run -p tooling -- test --e2e"
@@ -27,11 +26,10 @@ bench-fixture = "cargo run -p tooling -- bench-fixture"
 # rust-toolchain.toml at the repo root; rustup auto-installs that toolchain on
 # first cargo invocation. RUSTUP_HOME is shared with the global rustup install
 # via [activation.env] below.
-# NOTE: the e2e tests need a running SurrealDB, but surreal is intentionally
-# NOT a pixi dependency here (no public conda package); it's expected from a
-# global install.
 rustup = { version = "*", channel = "https://prefix.dev/rymskip/theedstow" }
 cargo-insta = ">=1.49.0,<2"
+# `verify` checks every lockfile against the RustSec advisories.
+cargo-deny = ">=0.22.3"
 libprotobuf = ">=7.36.2,<8"
 flatbuffers = ">=25.12.19,<26"
 deno = ">=2.9.5,<2.10"

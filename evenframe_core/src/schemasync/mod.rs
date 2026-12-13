@@ -60,7 +60,7 @@ use tracing::{debug, info, trace, warn};
 #[cfg(feature = "schemasync")]
 use surrealdb::{
     Surreal,
-    engine::remote::http::{Client, Http},
+    engine::remote::http::{Client, Http, Https},
     opt::auth::Root,
 };
 
@@ -198,6 +198,21 @@ pub async fn connect_database(
         })?
 }
 
+/// A client for `url`, encrypted when it is `https://`. The engines take a bare
+/// `host:port`, and an address without a scheme is read as `http://`.
+#[cfg(feature = "schemasync")]
+async fn http_client(url: &str) -> Result<Surreal<Client>> {
+    let client = match url.strip_prefix("https://") {
+        Some(endpoint) => Surreal::new::<Https>(endpoint).await,
+        None => Surreal::new::<Http>(url.trim_start_matches("http://")).await,
+    };
+    client.map_err(|e| {
+        EvenframeError::database(format!(
+            "There was a problem creating the HTTP surrealdb client: {e}"
+        ))
+    })
+}
+
 #[cfg(feature = "schemasync")]
 async fn open_database(
     database: &crate::schemasync::config::DatabaseConfig,
@@ -206,17 +221,7 @@ async fn open_database(
     trace!("Database namespace: {}", database.namespace);
     trace!("Database name: {}", database.database);
 
-    // The HTTP engine wants a bare `host:port`; tolerate a configured
-    // `http(s)://` scheme (as shipped in .env.example) by stripping it.
-    let endpoint = database
-        .url
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let db = Surreal::new::<Http>(endpoint).await.map_err(|e| {
-        EvenframeError::database(format!(
-            "There was a problem creating the HTTP surrealdb client: {e}"
-        ))
-    })?;
+    let db = http_client(&database.url).await?;
     debug!("Created SurrealDB connection");
 
     let username = std::env::var("SURREALDB_USER")
@@ -1128,5 +1133,38 @@ mod check_features_tests {
         assert!(error.contains("`names`"), "{error}");
         let configured = config("[plugins.names]\npath = \"names.wasm\"\n");
         assert!(check_features(&configured, &tables_using("names")).is_ok());
+    }
+}
+
+#[cfg(all(test, feature = "schemasync"))]
+mod tests {
+    use super::http_client;
+    use std::time::Duration;
+    use tokio::{io::AsyncReadExt, net::TcpListener, time::timeout};
+
+    /// The first byte a client for `scheme` sends a server.
+    async fn first_byte(scheme: &str) -> u8 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("{scheme}{}", listener.local_addr().unwrap());
+        let received = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_u8().await.unwrap()
+        };
+        let exchange = async {
+            tokio::select! {
+                biased;
+                byte = received => byte,
+                client = http_client(&url) => panic!("nothing was sent: {:?}", client.err()),
+            }
+        };
+        timeout(Duration::from_secs(20), exchange).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_an_https_address_is_encrypted() {
+        const TLS_HANDSHAKE: u8 = 22;
+        assert_eq!(first_byte("https://").await, TLS_HANDSHAKE);
+        assert_eq!(first_byte("http://").await, b'G');
+        assert_eq!(first_byte("").await, b'G');
     }
 }

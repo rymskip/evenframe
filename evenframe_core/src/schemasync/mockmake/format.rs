@@ -1,4 +1,6 @@
-use chrono::{Datelike, Duration, Utc};
+use jiff::civil::Date;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 use quote::{ToTokens, quote};
 use regex::Regex;
 use tracing;
@@ -13,24 +15,18 @@ use std::collections::HashMap;
 #[cfg(feature = "mockmake")]
 use std::sync::{Arc, LazyLock, Mutex};
 
+/// The date `days` after `date`, held at the calendar's last day.
+pub(super) fn days_after(date: Date, days: i64) -> Date {
+    date.saturating_add(SignedDuration::from_hours(days.saturating_mul(24)))
+}
+
 /// Generate a regex pattern for dates within a specified number of days from now
 fn generate_date_range_pattern(days: i64) -> String {
     tracing::trace!(days = days, "Generating date range pattern");
-    let now = Utc::now();
-
-    // Collect all valid dates in the range
-    let mut date_patterns = Vec::new();
-    for offset in 0..=days {
-        let date = now + Duration::days(offset);
-        date_patterns.push(format!(
-            "{:04}-{:02}-{:02}",
-            date.year(),
-            date.month(),
-            date.day()
-        ));
-    }
-
-    // Return the joined pattern
+    let today = Offset::UTC.to_datetime(Timestamp::now()).date();
+    let date_patterns: Vec<String> = (0..=days)
+        .map(|offset| days_after(today, offset).to_string())
+        .collect();
     let pattern = format!("({})", date_patterns.join("|"));
     tracing::trace!(
         pattern_count = date_patterns.len(),
@@ -355,11 +351,10 @@ pub enum Format {
 
 /// A day in 2020 through 2029, the years the date patterns allow.
 #[cfg(feature = "mockmake")]
-fn random_date(rng: &mut impl RngExt) -> chrono::NaiveDate {
-    const FIRST: chrono::NaiveDate =
-        chrono::NaiveDate::from_ymd_opt(2020, 1, 1).expect("2020-01-01 is a date");
+fn random_date(rng: &mut impl RngExt) -> Date {
+    const FIRST: Date = Date::constant(2020, 1, 1);
     let days_in_decade = 3653;
-    FIRST + Duration::days(rng.random_range(0..days_in_decade))
+    days_after(FIRST, rng.random_range(0..days_in_decade))
 }
 
 #[cfg(feature = "mockmake")]
@@ -879,15 +874,9 @@ mod tests {
     fn generated_dates_are_calendar_dates() {
         for _ in 0..2000 {
             let date = Format::Date.generate_formatted_value().unwrap();
-            assert!(
-                chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_ok(),
-                "{date}"
-            );
+            assert!(date.parse::<jiff::civil::Date>().is_ok(), "{date}");
             let datetime = Format::DateTime.generate_formatted_value().unwrap();
-            assert!(
-                chrono::DateTime::parse_from_rfc3339(&datetime).is_ok(),
-                "{datetime}"
-            );
+            assert!(datetime.parse::<jiff::Timestamp>().is_ok(), "{datetime}");
             assert!(Format::DateTime.regex().is_match(&datetime), "{datetime}");
         }
     }

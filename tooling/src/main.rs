@@ -21,15 +21,15 @@ enum Cmd {
     /// Run tests (unit, snapshot, e2e)
     Test {
         /// Run only snapshot tests
-        #[arg(long)]
+        #[arg(long, group = "suite")]
         snapshot: bool,
 
         /// Run only e2e tests (testground)
-        #[arg(long)]
+        #[arg(long, group = "suite")]
         e2e: bool,
 
-        /// Run only the derive crate's tests
-        #[arg(long)]
+        /// Run only the derive's tests
+        #[arg(long, group = "suite")]
         derive: bool,
 
         /// Extra arguments passed through to cargo test
@@ -43,28 +43,39 @@ enum Cmd {
         action: SnapshotAction,
     },
 
-    /// Run full verification: fmt, clippy, and all tests, applying the
-    /// formatter and clippy's fixes first. Each run keeps its progress in
-    /// `.verify/`.
+    /// Run the checks the branch's changes reach, applying the formatter and
+    /// clippy's fixes. Each run keeps its progress in `.verify/`.
     Verify {
+        /// Run every step, whatever changed
+        #[arg(long, conflicts_with = "base")]
+        full: bool,
+
+        /// The branch to compare with: what changed since this one left it
+        /// decides the steps
+        #[arg(long, value_name = "REF", default_value = verify::BASE)]
+        base: String,
+
+        /// The steps to run, in order, comma separated, whatever changed
+        #[arg(long, value_enum, value_delimiter = ',', conflicts_with_all = ["full", "base"])]
+        pipeline: Vec<verify::Step>,
+
+        /// Run what the latest run has not passed
+        #[arg(long, conflicts_with_all = ["full", "base", "pipeline"])]
+        retry: bool,
+
+        /// Carry on the latest run, skipping the steps that failed, which
+        /// stay failed
+        #[arg(long, conflicts_with_all = ["full", "base", "pipeline", "retry"])]
+        resume: bool,
+
+        /// Run past a failure instead of stopping at the first
+        #[arg(long)]
+        keep_going: bool,
+
         /// Leave the tree as it is: report formatting and lints instead of
         /// fixing them
         #[arg(long)]
         check: bool,
-
-        /// Stop on the first failure instead of running all steps
-        #[arg(long)]
-        fail_fast: bool,
-
-        /// Resume a run, by id or else the latest, running every step that
-        /// did not pass
-        #[arg(long, value_name = "ID", conflicts_with = "pipeline")]
-        resume: Option<Option<String>>,
-
-        /// The steps to run, in order, comma separated (every step when
-        /// left out)
-        #[arg(long, value_enum, value_delimiter = ',')]
-        pipeline: Vec<verify::Step>,
     },
 
     /// Bump the version of every published crate, repin dependencies on
@@ -109,24 +120,49 @@ fn main() -> ExitCode {
             e2e,
             derive,
             extra,
-        } => cmd_test(snapshot, e2e, derive, &extra),
+        } => cmd_test(
+            if snapshot {
+                Suite::Snapshot
+            } else if e2e {
+                Suite::E2e
+            } else if derive {
+                Suite::Derive
+            } else {
+                Suite::All
+            },
+            &extra,
+        ),
         Cmd::Snapshot { action } => cmd_snapshot(action),
         Cmd::Verify {
-            check,
-            fail_fast,
-            resume,
+            full,
+            base,
             pipeline,
+            retry,
+            resume,
+            keep_going,
+            check,
         } => verify::cmd_verify(
-            match resume {
-                Some(id) => verify::Source::Resume(id),
-                None => verify::Source::Pipeline(pipeline),
+            if retry {
+                verify::Request::PickUp(verify::PickUp::Retry)
+            } else if resume {
+                verify::Request::PickUp(verify::PickUp::Resume)
+            } else if full {
+                verify::Request::New(verify::Scope::Full)
+            } else if pipeline.is_empty() {
+                verify::Request::New(verify::Scope::Since(base))
+            } else {
+                verify::Request::New(verify::Scope::Steps(pipeline))
             },
             if check {
                 verify::Fixes::Check
             } else {
                 verify::Fixes::Apply
             },
-            fail_fast,
+            if keep_going {
+                verify::OnFailure::KeepGoing
+            } else {
+                verify::OnFailure::Stop
+            },
         ),
         Cmd::Bump { level } => bump::cmd_bump(level),
         Cmd::BenchFixture {
@@ -148,57 +184,58 @@ fn main() -> ExitCode {
 /// invocation selecting other packages or features rebuilds the whole tree.
 const WORKSPACE_ALL_FEATURES: [&str; 2] = ["--workspace", "--all-features"];
 
-fn cmd_test(snapshot: bool, e2e: bool, derive: bool, extra: &[String]) -> bool {
-    let specific = snapshot || e2e || derive;
+/// Runs cargo with clippy compiling the workspace's own crates, so one build
+/// serves the lints and the tests, and any warning fails it. Passed as
+/// arguments, as tests that run cargo would inherit environment variables.
+fn cargo(args: &[&str]) -> bool {
+    run("cargo", |command| {
+        command
+            .args(["--config", "build.rustc-workspace-wrapper='clippy-driver'"])
+            .args(["--config", "build.warnings='deny'"])
+            .args(args);
+    })
+}
 
-    if !specific {
-        header("tests (workspace, all features)");
-        if !run("cargo", |c| {
-            c.arg("test").args(WORKSPACE_ALL_FEATURES).args(extra);
-        }) {
-            return false;
-        }
-    } else if snapshot {
-        header("snapshot tests (workspace, all features)");
-        if !run("cargo", |c| {
-            c.arg("test")
-                .args(WORKSPACE_ALL_FEATURES)
-                .args(["--test", "snapshot_tests"])
-                .args(extra);
-        }) {
-            return false;
-        }
-    }
+/// The end-to-end tests, with the CLI's own: cargo builds the evenframe
+/// binary both suites run only when a test of its crate is selected.
+const CLI_AND_E2E: [&str; 4] = ["--test", "cli", "--test", "e2e"];
 
-    if !specific || snapshot {
+fn cmd_test(suite: Suite, extra: &[String]) -> bool {
+    let test = |label: &str, targets: &[&str]| {
+        header(label);
+        let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+        cargo(&[&["test"], &WORKSPACE_ALL_FEATURES[..], targets, &extra].concat())
+    };
+    let generated = || {
         header("generated output (deno, protoc, flatc)");
-        if !generated::check() {
-            return false;
-        }
+        generated::check()
+    };
+    match suite {
+        Suite::All => test("tests (workspace, all features)", &[]) && generated(),
+        Suite::Snapshot => test("snapshot tests", &["--test", "snapshot_tests"]) && generated(),
+        Suite::E2e => test("e2e tests", &CLI_AND_E2E),
+        Suite::Derive => test("derive tests", &DERIVE),
     }
+}
 
-    if derive {
-        header("derive tests (all features)");
-        if !run("cargo", |c| {
-            c.args(["test", "-p", "evenframe_derive", "--all-features"])
-                .args(extra);
-        }) {
-            return false;
-        }
-    }
+/// The test targets over the derive.
+const DERIVE: [&str; 8] = [
+    "--test",
+    "derive",
+    "--test",
+    "surreal_keys",
+    "--test",
+    "surreal_value",
+    "--test",
+    "ui",
+];
 
-    if !specific || e2e {
-        header("e2e tests (testground, all features)");
-        if !run("cargo", |c| {
-            c.args(["test", "--all-features"])
-                .current_dir(testground_dir())
-                .args(extra);
-        }) {
-            return false;
-        }
-    }
-
-    true
+/// The tests `test` runs.
+enum Suite {
+    All,
+    Snapshot,
+    E2e,
+    Derive,
 }
 
 fn cmd_snapshot(action: SnapshotAction) -> bool {
@@ -212,11 +249,14 @@ fn cmd_snapshot(action: SnapshotAction) -> bool {
         SnapshotAction::Update => {
             header("regenerating snapshots");
             // A snapshot that changed fails its test; accepting is the point.
-            if !run("cargo", |c| {
-                c.arg("test")
-                    .args(WORKSPACE_ALL_FEATURES)
-                    .args(["--test", "snapshot_tests"]);
-            }) {
+            if !cargo(
+                &[
+                    &["test"],
+                    &WORKSPACE_ALL_FEATURES[..],
+                    &["--test", "snapshot_tests"],
+                ]
+                .concat(),
+            ) {
                 println!("snapshot tests reported changes; accepting them");
             }
             header("accepting snapshots");
@@ -229,10 +269,6 @@ fn cmd_snapshot(action: SnapshotAction) -> bool {
 
 fn header(label: &str) {
     println!("\n--- {label} ---");
-}
-
-fn testground_dir() -> std::path::PathBuf {
-    project_root().join("tooling/testground")
 }
 
 fn project_root() -> std::path::PathBuf {

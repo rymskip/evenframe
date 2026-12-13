@@ -1413,9 +1413,9 @@ mod tests {
         let scanner = WorkspaceScanner::with_path(path, aliases.clone(), false);
 
         assert_eq!(scanner.apply_aliases.len(), 3);
-        assert!(scanner.apply_aliases.contains(&"Macro1".to_string()));
-        assert!(scanner.apply_aliases.contains(&"Macro2".to_string()));
-        assert!(scanner.apply_aliases.contains(&"Macro3".to_string()));
+        assert!(scanner.apply_aliases.iter().any(|name| name == "Macro1"));
+        assert!(scanner.apply_aliases.iter().any(|name| name == "Macro2"));
+        assert!(scanner.apply_aliases.iter().any(|name| name == "Macro3"));
     }
 
     // ==================== detect_pipeline Tests ====================

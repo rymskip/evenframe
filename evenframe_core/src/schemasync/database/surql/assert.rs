@@ -23,7 +23,7 @@ fn matches(value_var: &str, pattern: &str) -> String {
 
 /// A date bound as a SurrealDB datetime literal (`d'YYYY-MM-DDT00:00:00Z'`).
 fn datetime_literal(bound: &str) -> Result<String, String> {
-    bounds::date(bound).map(|instant| format!("d'{}'", instant.format("%Y-%m-%dT%H:%M:%SZ")))
+    bounds::date(bound).map(|date| format!("d'{date}T00:00:00Z'"))
 }
 
 /// A decimal bound as a SurrealDB decimal literal (`<n>dec`), never through a

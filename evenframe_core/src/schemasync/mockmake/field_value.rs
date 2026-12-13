@@ -18,10 +18,13 @@ use crate::{
     },
 };
 use bon::Builder;
-#[cfg(feature = "mockmake")]
-use chrono_tz::TZ_VARIANTS;
 use convert_case::{Case, Casing};
-use rand::{RngExt, rngs::ThreadRng, seq::IndexedRandom};
+use jiff::tz::TimeZoneDatabase;
+use rand::{
+    RngExt,
+    rngs::ThreadRng,
+    seq::{IndexedRandom, IteratorRandom},
+};
 use std::fmt;
 use std::rc::Rc;
 use tracing;
@@ -1317,17 +1320,16 @@ fn foreign_strategy_literal(
     rng: &mut impl RngExt,
 ) -> crate::Result<Option<String>> {
     Ok(Some(match strategy {
-        "datetime" => format!("d'{}'", chrono::Utc::now().to_rfc3339()),
+        "datetime" => format!("d'{}'", jiff::Timestamp::now()),
         "duration" => format!(
             "duration::from_nanos({})",
             rng.random_range(0..86_400_000_000_000i64)
         ),
         "timezone" => {
-            #[cfg(feature = "mockmake")]
-            let name = TZ_VARIANTS[rng.random_range(0..TZ_VARIANTS.len())].name();
-            #[cfg(not(feature = "mockmake"))]
-            let name =
-                ["UTC", "America/New_York", "Europe/London", "Asia/Tokyo"][rng.random_range(0..4)];
+            let zones = TimeZoneDatabase::bundled();
+            let name = zones.available().choose(rng).ok_or_else(|| {
+                EvenframeError::schema_sync("the IANA time zone names are missing")
+            })?;
             format!("'{name}'")
         }
         "decimal" => format!("{:.3}dec", rng.random_range(0.0..100.0)),

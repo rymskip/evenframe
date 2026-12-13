@@ -1,9 +1,7 @@
 use axum::{Router, routing::get};
 use std::net::SocketAddr;
+use testground::handlers;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-
-mod handlers;
-mod models;
 
 #[tokio::main]
 async fn main() {

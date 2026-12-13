@@ -574,7 +574,7 @@ impl RegexValGen {
                 '|' if paren_depth == 0 => {
                     // Only split at top-level pipes
                     alternatives.push(current.trim().to_string());
-                    current = String::new();
+                    current.clear();
                 }
                 _ => {
                     current.push(ch);

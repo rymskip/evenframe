@@ -5,14 +5,18 @@ use super::{
     BigDecimalValidator, BigIntValidator, DateValidator, DurationValidator, StringValidator,
     Validator, parse_duration_to_nanos,
 };
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use jiff::civil::Date;
 use std::cmp::Ordering;
 
-/// A `YYYY-MM-DD` date bound, as the instant JavaScript gives it: midnight UTC.
-pub fn date(bound: &str) -> Result<DateTime<Utc>, String> {
-    NaiveDate::parse_from_str(bound, "%Y-%m-%d")
-        .map(|date| date.and_time(NaiveTime::MIN).and_utc())
+/// A `YYYY-MM-DD` date bound.
+pub fn date(bound: &str) -> Result<Date, String> {
+    Date::strptime("%Y-%m-%d", bound)
         .map_err(|error| format!("date bound {bound:?} is not a YYYY-MM-DD date: {error}"))
+}
+
+/// A date bound's midnight UTC, in seconds since the epoch.
+pub fn date_seconds(bound: &str) -> Result<i64, String> {
+    date(bound).map(|date| date.duration_since(Date::constant(1970, 1, 1)).as_secs())
 }
 
 /// An integer bound.

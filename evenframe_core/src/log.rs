@@ -20,7 +20,10 @@ pub fn log_dir() -> Option<PathBuf> {
 /// A log file name stamped with the current local time.
 #[doc(hidden)]
 pub fn timestamped_filename() -> String {
-    format!("{}.log", chrono::Local::now().format("%Y_%m_%d_%H_%M_%S"))
+    format!(
+        "{}.log",
+        jiff::ZonedDateTime::now().strftime("%Y_%m_%d_%H_%M_%S")
+    )
 }
 
 /// Write one `evenframe_log!` entry to `filename` in `dir`. Debug logging

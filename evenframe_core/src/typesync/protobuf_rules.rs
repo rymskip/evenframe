@@ -435,8 +435,8 @@ fn number_rule(validator: &NumberValidator, integer: bool, rules: &mut Rules) ->
 /// Records a date validator's bounds as Unix seconds.
 fn date_rule(validator: &DateValidator, rules: &mut Rules) -> Result<bool> {
     let seconds = |bound: &str| -> Result<f64> {
-        bounds::date(bound)
-            .map(|date| date.timestamp() as f64)
+        bounds::date_seconds(bound)
+            .map(|seconds| seconds as f64)
             .map_err(|error| EvenframeError::type_sync(format!("date bound {bound:?}: {error}")))
     };
     match validator {

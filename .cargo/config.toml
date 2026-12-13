@@ -19,3 +19,106 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 # runtime workers.
 [env]
 RUST_MIN_STACK = "10485760"
+
+[unstable]
+codegen-backend = true
+profile-rustflags = true
+feature-unification = true
+
+# One build of each dependency whichever packages a command selects.
+[resolver]
+feature-unification = "workspace"
+
+# SurrealDB 4 does not compile under the next-generation trait solver, which
+# is nightly's default.
+[profile.release]
+rustflags = ["-Znext-solver=coherence"]
+
+# Cranelift builds the dependencies without LLVM's optimization passes.
+[profile.dev]
+codegen-backend = "cranelift"
+rustflags = ["-Znext-solver=coherence"]
+
+# `cargo test` leaves debug info out of the proc macros and `cargo build` does
+# not, and a difference there compiles every crate using them twice.
+[profile.dev.build-override]
+debug = false
+
+# The e2e tests spend their time in the engine's query compiler, which verifies
+# its plan after every pass in a build with debug assertions.
+[profile.dev.package.surrealdb-core]
+opt-level = 1
+debug-assertions = false
+
+[profile.dev.package.surrealdb-parser-next]
+opt-level = 1
+debug-assertions = false
+
+# These register types through linkme, whose sections Cranelift leaves without
+# their boundary symbols, or hold tests, whose panics it cannot unwind.
+[profile.dev.package.evenframe]
+codegen-backend = "llvm"
+
+[profile.dev.package.evenframe_core]
+codegen-backend = "llvm"
+
+[profile.dev.package.evenframe_derive]
+codegen-backend = "llvm"
+
+[profile.dev.package.evenframe_plugin]
+codegen-backend = "llvm"
+
+[profile.dev.package.derive_check]
+codegen-backend = "llvm"
+
+[profile.dev.package.testground]
+codegen-backend = "llvm"
+
+[profile.dev.package.tooling]
+codegen-backend = "llvm"
+
+[profile.dev.package.tests_macros]
+codegen-backend = "llvm"
+
+# These raise a failed assertion's panic, which has to unwind to the test.
+[profile.dev.package.insta]
+codegen-backend = "llvm"
+
+[profile.dev.package.trybuild]
+codegen-backend = "llvm"
+
+# Wasmtime switches stacks in assembly Cranelift does not take.
+[profile.dev.package.wasmtime]
+codegen-backend = "llvm"
+
+# Cranelift leaves calls into these crates' C libraries unresolved.
+[profile.dev.package.aws-lc-sys]
+codegen-backend = "llvm"
+
+[profile.dev.package.aws-lc-rs]
+codegen-backend = "llvm"
+
+[profile.dev.package.rustls]
+codegen-backend = "llvm"
+
+[profile.dev.package.ring]
+codegen-backend = "llvm"
+
+[profile.dev.package.jsonwebtoken]
+codegen-backend = "llvm"
+
+# These pick SIMD instructions Cranelift does not implement.
+[profile.dev.package.zmij]
+codegen-backend = "llvm"
+
+[profile.dev.package.base64]
+codegen-backend = "llvm"
+
+# Password hashing is slow by design, and every test signs in.
+[profile.dev.package.argon2]
+codegen-backend = "llvm"
+opt-level = 3
+
+[profile.dev.package.blake2]
+codegen-backend = "llvm"
+opt-level = 3

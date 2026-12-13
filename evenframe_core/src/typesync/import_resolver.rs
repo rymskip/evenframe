@@ -258,7 +258,7 @@ mod tests {
 
         // User group (User + Address) should import Role from ./role
         assert_eq!(imports.len(), 1);
-        assert!(imports[0].type_names.contains(&"Role".to_string()));
+        assert!(imports[0].type_names.iter().any(|name| name == "Role"));
         assert_eq!(imports[0].from_path, "./role");
 
         let js_imports = resolve_imports(

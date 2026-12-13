@@ -14,7 +14,11 @@ evenframe = { path = "../../evenframe", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+evenframe_derive = { path = "../../evenframe_derive" }
 serde_json = { workspace = true }
+trybuild = "1.0"
+# A foreign type the UI tests derive over.
+chrono = { version = "0.4.45", features = ["serde"] }
 
 [lints]
 workspace = true

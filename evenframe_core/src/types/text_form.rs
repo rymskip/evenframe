@@ -5,6 +5,7 @@
 //! parses accept. The database stores the parsed value.
 
 use crate::types::field_type::TextFormKind;
+use crate::validator::instant::Instant;
 use crate::validator::keywords;
 use crate::validator::runtime::{Newtype, NewtypeParts};
 use crate::validator::validate::{Validate, ValidationErrors};
@@ -182,7 +183,8 @@ pub struct JsonText<T>(pub T);
 impl IsoDate {
     pub fn parse_text(text: &str) -> Result<Self, String> {
         if keywords::is_iso_8601(text)
-            && let Some(instant) = keywords::parse_date(text)
+            && let Some((seconds, nanos)) = keywords::parse_date(text).and_then(Instant::parts)
+            && let Some(instant) = DateTime::from_timestamp(seconds, nanos)
         {
             return Ok(IsoDate(instant));
         }

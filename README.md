@@ -541,7 +541,7 @@ it, while evenframe keeps letters of any script. Under every casing but
 `lowercase` and `UPPERCASE`, a field `größe` is stored as `größe` where the
 SDK writes `gr_e`, and a variant `ÜberCool` as `über_cool` where it writes
 `ber_cool`. ASCII names are stored identically
-(`evenframe_derive/tests/surreal_casing.rs`).
+(`evenframe/tests/derive/surreal_casing.rs`).
 
 A field serde skips is not stored, and a variant serde skips is stored as
 NONE, unless the field or variant has a `#[surreal(...)]` attribute or

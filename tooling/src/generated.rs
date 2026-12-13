@@ -107,7 +107,7 @@ fn write_outputs() -> std::io::Result<Outputs> {
     // The typesync pipeline snapshot holds whole generated files, including
     // per-file outputs whose files import each other and the testground's
     // record id codec one directory up.
-    let pipeline = snapshot_body(&snapshots.join(PIPELINE_SNAPSHOT))?;
+    let pipeline = snapshot_body(&root.join(PIPELINE_SNAPSHOT))?;
     fs::create_dir_all(typescript.join("pipeline"))?;
     fs::copy(
         root.join("tooling/testground/src/record-id.ts"),
@@ -129,7 +129,8 @@ fn write_outputs() -> std::io::Result<Outputs> {
 }
 
 /// The snapshot of every output of a scanned project.
-const PIPELINE_SNAPSHOT: &str = "typesync_pipeline__every_output_of_a_scanned_project.snap";
+const PIPELINE_SNAPSHOT: &str = "evenframe_core/tests/integration/snapshots/\
+     integration__typesync_pipeline__every_output_of_a_scanned_project.snap";
 
 /// The files in a snapshot that lists each under a `=== <path>` line.
 fn split_files(body: &str) -> Vec<(&str, String)> {

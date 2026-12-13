@@ -6,6 +6,7 @@ members = [
     "evenframe_plugin",
     "tooling",
     "tooling/derive_check",
+    "tooling/testground",
     "tooling/tests_macros",
 ]
 resolver = "3"
@@ -22,6 +23,10 @@ toml = "1.2.2"
 insta = "1.49"
 url = "2.5"
 uuid = { version = "1.29", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+# The toolchain is a nightly, and the published crates build on stable.
+unstable_features = "deny"
 
 [workspace.lints.clippy]
 wildcard_imports = "deny"
