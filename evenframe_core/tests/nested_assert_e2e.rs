@@ -34,10 +34,22 @@ const SOURCE: &str = r#"
     }
 
     #[derive(Evenframe)]
+    pub struct Output { pub to: StepId, pub size: u32 }
+
+    #[derive(Evenframe)]
+    pub struct Stage { #[surreal(rename = "stage-name")] pub name: StepId, pub output: Output }
+
+    #[derive(Evenframe)]
     pub struct Run {
         pub id: String,
         pub waiting: Vec<Waiting>,
+        pub tags: Vec<StepId>,
+        pub stages: Vec<Stage>,
+        pub pairs: Vec<(StepId, u32)>,
+        pub retries: Vec<Option<StepId>>,
         pub labels: BTreeMap<StepId, u32>,
+        pub owners: BTreeMap<String, StepId>,
+        pub outputs: BTreeMap<String, Output>,
         pub change: Change,
         pub party: Party,
     }
@@ -89,7 +101,16 @@ async fn store(db: &Surreal<Db>, content: &str) -> Result<(), surrealdb::Error> 
 fn run(fields: &[(&str, &str)]) -> String {
     let valid = [
         ("waiting", "[{ step: 'a', parents: ['b'] }]"),
+        ("tags", "['a', ' ']"),
+        (
+            "stages",
+            "[{ `stage-name`: 'a', output: { to: 'b', size: 1 } }]",
+        ),
+        ("pairs", "[['a', 1]]"),
+        ("retries", "['a', NONE]"),
         ("labels", "{ x: 1 }"),
+        ("owners", "{ x: 'a' }"),
+        ("outputs", "{ x: { to: 'a', size: 1 } }"),
         ("change", "{ Renamed: { to: 'c' } }"),
         ("party", "{ company_name: 'd' }"),
     ];
@@ -113,7 +134,13 @@ async fn a_value_meeting_every_nested_validator_is_stored() {
         run(&[]),
         run(&[
             ("waiting", "[]"),
+            ("tags", "[]"),
+            ("stages", "[]"),
+            ("pairs", "[]"),
+            ("retries", "[]"),
             ("labels", "{}"),
+            ("owners", "{}"),
+            ("outputs", "{}"),
             ("change", "'Idle'"),
             ("party", "{ first_name: 'a', last_name: 'b' }"),
         ]),
@@ -132,8 +159,25 @@ async fn a_value_failing_a_nested_validator_is_refused() {
         run(&[("waiting", "[{ step: 'a', parents: [''] }]")]),
         // An embedded object's member.
         run(&[("waiting", "[{ step: '', parents: [] }]")]),
+        // An element of an array, after one that passes.
+        run(&[("tags", "['a', '']")]),
+        // A key of an array's object, and one of an object inside it.
+        run(&[(
+            "stages",
+            "[{ `stage-name`: '', output: { to: 'b', size: 1 } }]",
+        )]),
+        run(&[(
+            "stages",
+            "[{ `stage-name`: 'a', output: { to: '', size: 1 } }]",
+        )]),
+        // A tuple's item, and an optional element.
+        run(&[("pairs", "[['a', 1], ['', 1]]")]),
+        run(&[("retries", "['a', '']")]),
         // A map's key.
         run(&[("labels", "{ '': 1 }")]),
+        // A map's value, and a key of one.
+        run(&[("owners", "{ x: 'a', y: '' }")]),
+        run(&[("outputs", "{ x: { to: '', size: 1 } }")]),
         // A tagged variant's payload.
         run(&[("change", "{ Renamed: { to: '' } }")]),
         // Each variant of an untagged enum.

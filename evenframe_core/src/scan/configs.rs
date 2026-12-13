@@ -2013,6 +2013,68 @@ mod resolution_tests {
         }
     "#;
 
+    /// Collections of strings: in the first group each string is only checked
+    /// not to be empty, and in the second something else decides too.
+    #[cfg(feature = "schemadump")]
+    const COLLECTED: &str = r#"
+        use evenframe::Evenframe;
+        use std::collections::BTreeMap;
+
+        #[derive(Evenframe)]
+        #[validators(StringValidator::NonEmpty)]
+        pub struct Name(String);
+
+        #[derive(Evenframe)]
+        #[validators(StringValidator::NonEmpty, StringValidator::MaxLength(5))]
+        pub struct ShortName(String);
+
+        #[derive(Evenframe)]
+        #[validators(StringValidator::MinLength(1))]
+        pub struct Word(String);
+
+        #[derive(Evenframe)]
+        #[validators(StringValidator::NonEmpty)]
+        pub struct Nickname(Option<String>);
+
+        #[derive(Evenframe)]
+        pub struct Contact {
+            #[validators(StringValidator::NonEmpty)]
+            pub name: String,
+            pub age: u32,
+        }
+
+        #[derive(Evenframe)]
+        pub struct Team { pub lead: Contact, #[surreal(rename = "team-title")] pub title: Name }
+
+        #[derive(Evenframe)]
+        pub struct Entry { pub name: Name, pub word: Word, pub short: ShortName }
+
+        #[derive(Evenframe)]
+        pub enum Slot { Named { to: Name }, Plain(Name), Empty }
+
+        #[derive(Evenframe)]
+        pub struct Group {
+            pub id: String,
+
+            pub names: Vec<Name>,
+            pub contacts: Vec<Contact>,
+            pub teams: Vec<Team>,
+            pub ranks: BTreeMap<Name, u32>,
+            pub aliases: BTreeMap<String, Name>,
+            pub directory: BTreeMap<Name, Contact>,
+            pub guests: Option<Vec<Name>>,
+
+            pub absent: Vec<Option<Name>>,
+            pub nicknames: Vec<Nickname>,
+            pub slots: Vec<Slot>,
+            pub pairs: Vec<(Name, u32)>,
+            pub short: Vec<ShortName>,
+            pub words: Vec<Word>,
+            pub rows: Vec<Vec<Name>>,
+            pub entries: Vec<Entry>,
+        }
+    "#;
+
     /// The `DEFINE FIELD` statement of `field` on `table`, and the positions
     /// whose validators it could not assert.
     #[cfg(feature = "schemadump")]
@@ -2057,12 +2119,96 @@ mod resolution_tests {
         let types = configs.into_schemasync().expect("schemasync configs");
         let (tags, unasserted) = defined(&types, "profile", "tags");
         assert!(
-            tags.contains(" ASSERT array::len($value[WHERE !(string::len($this) > 0)]) = 0"),
+            tags.contains(" ASSERT '' NOT IN $value PERMISSIONS "),
             "{tags}"
         );
         assert_eq!(unasserted, []);
         let (name, _) = defined(&types, "profile", "name");
         assert!(name.contains(" ASSERT string::len($value) > 0"), "{name}");
+    }
+
+    /// The `ASSERT` of each of `fields` on the table `group`.
+    #[cfg(feature = "schemadump")]
+    fn asserted_on_group(fields: &[&str]) -> Vec<String> {
+        let configs = build(CollisionStrategy::Error, &[("lib.rs", COLLECTED)]).expect("configs");
+        let types = configs.into_schemasync().expect("schemasync configs");
+        fields
+            .iter()
+            .map(|field| {
+                let (statement, unasserted) = defined(&types, "group", field);
+                assert_eq!(unasserted, [], "{field}");
+                let (_, assertion) = statement.split_once(" ASSERT ").expect("an ASSERT");
+                let (assertion, _) = assertion
+                    .split_once(" PERMISSIONS ")
+                    .expect("the permissions after it");
+                format!("{field}: {assertion}")
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "schemadump")]
+    #[test]
+    fn an_empty_string_is_looked_for_among_the_strings_a_collection_holds() {
+        assert_eq!(
+            asserted_on_group(&[
+                "names",
+                "contacts",
+                "teams",
+                "ranks",
+                "aliases",
+                "directory",
+                "guests",
+            ]),
+            [
+                "names: '' NOT IN $value",
+                "contacts: '' NOT IN $value.name",
+                "teams: ('' NOT IN $value.lead.name) AND ('' NOT IN $value.`team-title`)",
+                "ranks: '' NOT IN object::keys($value)",
+                "aliases: '' NOT IN object::values($value)",
+                "directory: ('' NOT IN object::keys($value)) AND \
+                 ('' NOT IN object::values($value).name)",
+                "guests: $value = NONE OR ('' NOT IN $value)",
+            ]
+        );
+    }
+
+    #[cfg(feature = "schemadump")]
+    #[test]
+    fn a_collection_is_filtered_for_what_the_strings_alone_do_not_say() {
+        assert_eq!(
+            asserted_on_group(&[
+                "absent",
+                "nicknames",
+                "slots",
+                "pairs",
+                "short",
+                "words",
+                "rows",
+                "entries",
+            ]),
+            [
+                // An absent value is no string.
+                "absent: array::len($value[WHERE !($this = NONE OR \
+                 (string::len($this) > 0))]) = 0",
+                "nicknames: array::len($value[WHERE !(string::len($this) > 0)]) = 0",
+                // A variant's check holds for that variant alone.
+                "slots: array::len($value[WHERE !(($this.Named = NONE OR \
+                 (string::len($this.Named.to) > 0)) AND ($this.Plain = NONE OR \
+                 (string::len($this.Plain) > 0)))]) = 0",
+                // `[0]` is the collection's own first value.
+                "pairs: array::len($value[WHERE !(string::len($this[0]) > 0)]) = 0",
+                // Another validator.
+                "short: array::len($value[WHERE !(string::len($this) > 0 AND \
+                 string::len($this) <= 5)]) = 0",
+                "words: array::len($value[WHERE !(string::len($this) >= 1)]) = 0",
+                // An array of arrays holds no string itself.
+                "rows: array::len($value[WHERE !('' NOT IN $this)]) = 0",
+                // One filter states every check left.
+                "entries: ('' NOT IN $value.name) AND (array::len($value[WHERE \
+                 !((string::len($this.word) >= 1) AND (string::len($this.short) > 0 AND \
+                 string::len($this.short) <= 5))]) = 0)",
+            ]
+        );
     }
 
     #[cfg(feature = "schemadump")]
@@ -2074,8 +2220,8 @@ mod resolution_tests {
         let (waiting, _) = defined(&types, "run", "waiting");
         assert!(
             waiting.contains(
-                " ASSERT array::len($value[WHERE !((string::len($this.step) > 0) AND \
-                 (array::len($this.parents[WHERE !(string::len($this) > 0)]) = 0))]) = 0"
+                " ASSERT ('' NOT IN $value.step) AND \
+                 (array::len($value[WHERE !('' NOT IN $this.parents)]) = 0)"
             ),
             "{waiting}"
         );
@@ -2083,7 +2229,7 @@ mod resolution_tests {
         let (labels, _) = defined(&types, "run", "labels");
         assert!(
             labels.contains(
-                "(array::len(object::keys($value)[WHERE !(string::len($this) > 0)]) = 0) AND \
+                "('' NOT IN object::keys($value)) AND \
                  (array::len(object::values($value)[WHERE !($this = NONE OR \
                  (string::len($this) > 0))]) = 0)"
             ),

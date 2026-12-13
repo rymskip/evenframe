@@ -14,7 +14,7 @@ use crate::types::{
     Storage, StructConfig, StructField, TaggedUnion, Variant, VariantData,
     record_link_target_surql,
 };
-use crate::validator::{MockValue, Validator};
+use crate::validator::{MockValue, StringValidator, Validator};
 use crate::{EvenframeError, Result};
 use convert_case::{Case, Casing};
 use std::collections::{BTreeMap, HashSet};
@@ -209,19 +209,61 @@ fn checked(
     }
 }
 
-/// Every one of `parts` that is present, joined by AND.
-fn all_of(parts: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    let parts: Vec<String> = parts.into_iter().flatten().collect();
-    match parts.as_slice() {
-        [] => None,
-        [only] => Some(only.clone()),
-        _ => Some(
-            parts
-                .iter()
-                .map(|part| format!("({part})"))
-                .collect::<Vec<_>>()
-                .join(" AND "),
-        ),
+/// One condition of the assertion on a value.
+#[derive(Debug)]
+enum Part {
+    /// `text`, which says that the string at `keys` below `$this` is not
+    /// empty. A collection of such values can say so for all of them at once.
+    NotEmpty {
+        keys: String,
+        text: String,
+    },
+    Text(String),
+}
+
+impl Part {
+    fn text(self) -> String {
+        match self {
+            Part::NotEmpty { text, .. } | Part::Text(text) => text,
+        }
+    }
+}
+
+/// `parts` joined by AND, when there are any.
+fn joined(parts: Vec<Part>) -> Option<String> {
+    let mut texts: Vec<String> = parts.into_iter().map(Part::text).collect();
+    if texts.len() < 2 {
+        return texts.pop();
+    }
+    Some(
+        texts
+            .iter()
+            .map(|text| format!("({text})"))
+            .collect::<Vec<_>>()
+            .join(" AND "),
+    )
+}
+
+/// `parts` as the one condition `condition` makes of their text.
+fn stated(parts: Vec<Part>, condition: impl FnOnce(String) -> String) -> Vec<Part> {
+    joined(parts)
+        .map(condition)
+        .map(Part::Text)
+        .into_iter()
+        .collect()
+}
+
+/// The parts of every one of `assertions`: one text, unless a collection
+/// around them has a part to state on its own.
+fn all_of(assertions: impl IntoIterator<Item = Vec<Part>>) -> Vec<Part> {
+    let parts: Vec<Part> = assertions.into_iter().flatten().collect();
+    if parts
+        .iter()
+        .any(|part| matches!(part, Part::NotEmpty { .. }))
+    {
+        parts
+    } else {
+        stated(parts, |text| text)
     }
 }
 
@@ -242,14 +284,31 @@ struct Place {
     expr: String,
     location: String,
     own: Own,
+    /// The keys leading here from `$this`, such as `.step`, where keys alone
+    /// do. They reach the same values from the whole collection, which an
+    /// array index does not.
+    keys: Option<String>,
     /// Why validators here cannot be asserted, when they cannot.
     unasserted: Option<UnassertedReason>,
 }
 
-/// That no value of the array `collection` fails `assertion`, which names
-/// each value `$this`.
-fn none_failing(collection: &str, assertion: &str) -> String {
-    format!("array::len({collection}[WHERE !({assertion})]) = 0")
+/// Builds the check for every item in a list. Uses `NOT IN` instead of
+/// `[WHERE …]` where it can, until SurrealDB fixes slow filters upstream.
+fn every(collection: &str, parts: Vec<Part>) -> Vec<Part> {
+    let mut conditions = Vec::new();
+    let mut filtered = Vec::new();
+    for part in parts {
+        match part {
+            Part::NotEmpty { keys, .. } => {
+                conditions.push(Part::Text(format!("'' NOT IN {collection}{keys}")));
+            }
+            Part::Text(_) => filtered.push(part),
+        }
+    }
+    conditions.extend(stated(filtered, |assertion| {
+        format!("array::len({collection}[WHERE !({assertion})]) = 0")
+    }));
+    stated(conditions, |text| text)
 }
 
 impl Place {
@@ -258,40 +317,41 @@ impl Place {
             expr: "$value".to_owned(),
             location,
             own: Own::Field,
+            keys: None,
             unasserted: None,
-        }
-    }
-
-    /// The value `expr` reaches below this one, `suffix` further on.
-    fn below(&self, expr: String, suffix: &str) -> Self {
-        Place {
-            expr,
-            location: format!("{}{suffix}", self.location),
-            own: Own::Nested,
-            unasserted: self.unasserted,
         }
     }
 
     /// The key `name` of the object here.
     fn key(&self, name: &str) -> Self {
-        self.below(
-            format!("{}.{}", self.expr, surql_ident(name)),
-            &format!(".{name}"),
-        )
+        Place {
+            location: format!("{}.{name}", self.location),
+            ..self.content(name)
+        }
     }
 
     /// The value under the key `name` of the object here, which a variant
     /// keeps its payload in, at the variant's own location.
     fn content(&self, name: &str) -> Self {
-        self.below(format!("{}.{}", self.expr, surql_ident(name)), "")
+        let key = surql_ident(name);
+        Place {
+            expr: format!("{}.{key}", self.expr),
+            location: self.location.clone(),
+            own: Own::Nested,
+            keys: self.keys.as_ref().map(|keys| format!("{keys}.{key}")),
+            unasserted: self.unasserted,
+        }
     }
 
     /// The `position`th item of the array here.
     fn item(&self, position: usize) -> Self {
-        self.below(
-            format!("{}[{position}]", self.expr),
-            &format!("[{position}]"),
-        )
+        Place {
+            expr: format!("{}[{position}]", self.expr),
+            location: format!("{}[{position}]", self.location),
+            own: Own::Nested,
+            keys: None,
+            unasserted: self.unasserted,
+        }
     }
 
     /// Each value collected here, as a `[WHERE …]` filter over them names
@@ -302,6 +362,7 @@ impl Place {
             expr: "$this".to_owned(),
             location: format!("{}{suffix}", self.location),
             own: Own::Nested,
+            keys: Some(String::new()),
             unasserted: self.unasserted,
         }
     }
@@ -440,7 +501,7 @@ impl Stacks<'_> {
 struct Built {
     surql: String,
     map_values: Option<String>,
-    assertion: Option<String>,
+    assertion: Vec<Part>,
     zero_ok: bool,
 }
 
@@ -449,7 +510,7 @@ impl Built {
         Built {
             surql: surql.into(),
             map_values: None,
-            assertion: None,
+            assertion: Vec::new(),
             zero_ok: true,
         }
     }
@@ -517,7 +578,7 @@ impl<'a> Walk<'_, 'a> {
                 } => {
                     let mut value = stacks.pop("Check")?;
                     value.zero_ok &= zero_meets(validators, zero);
-                    if let Some(assertion) = checked(validators, &place.expr, optional, options) {
+                    if let Some(text) = checked(validators, &place.expr, optional, options) {
                         match place.unasserted {
                             Some(reason) => unasserted.push(Unasserted {
                                 location: place.location,
@@ -525,7 +586,24 @@ impl<'a> Walk<'_, 'a> {
                                 reason,
                             }),
                             None => {
-                                value.assertion = all_of([Some(assertion), value.assertion]);
+                                // Absence and any other kind of value are not
+                                // `''`, so only a plain string's check can be
+                                // stated as its absence from a list.
+                                let part = match place.keys {
+                                    Some(keys)
+                                        if value.surql == "string"
+                                            && matches!(
+                                                validators,
+                                                [Validator::StringValidator(
+                                                    StringValidator::NonEmpty
+                                                )]
+                                            ) =>
+                                    {
+                                        Part::NotEmpty { keys, text }
+                                    }
+                                    _ => Part::Text(text),
+                                };
+                                value.assertion = all_of([vec![part], value.assertion]);
                             }
                         }
                     }
@@ -533,9 +611,9 @@ impl<'a> Walk<'_, 'a> {
                 }
                 WorkItem::Unless { condition } => {
                     let mut value = stacks.pop("Unless")?;
-                    value.assertion = value
-                        .assertion
-                        .map(|assertion| format!("{condition} OR ({assertion})"));
+                    value.assertion = stated(value.assertion, |assertion| {
+                        format!("{condition} OR ({assertion})")
+                    });
                     stacks.built.push(value);
                 }
                 WorkItem::AssembleOption { expr } => {
@@ -543,7 +621,7 @@ impl<'a> Walk<'_, 'a> {
                     stacks.built.push(Built {
                         surql: options.option_none.surql_type(&inner.surql),
                         map_values: inner.map_values,
-                        assertion: inner.assertion.map(|assertion| {
+                        assertion: stated(inner.assertion, |assertion| {
                             format!(
                                 "{expr} = {} OR ({assertion})",
                                 options.option_none.literal()
@@ -558,9 +636,7 @@ impl<'a> Walk<'_, 'a> {
                     stacks.built.push(Built {
                         surql: format!("array<{}>", element.surql),
                         map_values: None,
-                        assertion: element
-                            .assertion
-                            .map(|assertion| none_failing(&expr, &assertion)),
+                        assertion: every(&expr, element.assertion),
                         // An empty array holds no element to check.
                         zero_ok: true,
                     });
@@ -568,16 +644,11 @@ impl<'a> Walk<'_, 'a> {
                 WorkItem::AssembleMap { expr } => {
                     let key = stacks.pop("AssembleMap")?;
                     let value = stacks.pop("AssembleMap")?;
-                    let over = |collected: &str, assertion: Option<String>| {
-                        assertion.map(|assertion| {
-                            none_failing(&format!("{collected}({expr})"), &assertion)
-                        })
-                    };
                     stacks.built.push(Built {
                         surql: "object".to_owned(),
                         assertion: all_of([
-                            over("object::keys", key.assertion),
-                            over("object::values", value.assertion),
+                            every(&format!("object::keys({expr})"), key.assertion),
+                            every(&format!("object::values({expr})"), value.assertion),
                         ]),
                         map_values: Some(value.surql),
                         zero_ok: true,
@@ -648,7 +719,7 @@ impl<'a> Walk<'_, 'a> {
         Ok(Shape {
             surql: shape.surql,
             map_values: shape.map_values,
-            assertion: shape.assertion,
+            assertion: joined(shape.assertion),
             zero_ok: shape.zero_ok,
         })
     }
