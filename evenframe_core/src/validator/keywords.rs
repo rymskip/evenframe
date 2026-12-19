@@ -238,7 +238,7 @@ pub fn is_upper(value: &str) -> bool {
     UPPER_RE.is_match(value)
 }
 
-/// A URL the WHATWG parser accepts, like JavaScript's `URL.canParse`.
+/// A URL the WHATWG parser accepts.
 pub fn is_url(value: &str) -> bool {
     url::Url::parse(value).is_ok()
 }
@@ -472,8 +472,8 @@ mod tests {
         ALPHA, ALPHANUMERIC, BASE64, BASE64_URL, CAPITALIZED, CREDIT_CARD, DIGITS, EMAIL, HEX,
         INTEGER, IPV4, IPV6, Instant, LOWER, NUMERIC, Regex, SEMVER, UPPER, UUID, capitalize,
         is_alpha, is_credit_card, is_digits, is_email, is_epoch, is_integer, is_ipv4, is_ipv6,
-        is_iso_8601, is_numeric, is_trimmed, is_uuid, is_uuid_version, js_length, parse_date,
-        parse_safe_integer, trim, trimmed_pattern,
+        is_iso_8601, is_numeric, is_trimmed, is_url, is_uuid, is_uuid_version, js_length,
+        parse_date, parse_safe_integer, trim, trimmed_pattern,
     };
     use jiff::civil::date;
 
@@ -609,5 +609,37 @@ mod tests {
         assert!(is_ipv6("2001:db8::1"));
         assert!(is_ipv4("192.168.0.1"));
         assert!(!is_ipv4("256.1.1.1"));
+    }
+
+    #[test]
+    fn urls_reject_forbidden_host_code_points() {
+        for accepted in [
+            "https://example.com",
+            "https://example.com/our main site",
+            "https://example.com/?q=hello world",
+            "  https://example.com  ",
+            "https://user name:pass word@example.com/path",
+            "https://[::1]/",
+            "https://bücher.example/",
+            "file:///path with spaces",
+            "foo://our%20main%20site",
+            "mailto:user@example.com",
+            "data:text/plain,hello world",
+        ] {
+            assert!(is_url(accepted), "{accepted}");
+        }
+        for rejected in [
+            "https://our main site",
+            "https://our%20main%20site",
+            "http://our main site",
+            "ws://our main site",
+            "wss://our main site",
+            "ftp://our main site",
+            "file://our main site/path",
+            "foo://our main site",
+            "not a url",
+        ] {
+            assert!(!is_url(rejected), "{rejected}");
+        }
     }
 }

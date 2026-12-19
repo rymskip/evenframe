@@ -8,7 +8,7 @@ Import: {
   count: ['string.integer.parse', '|>', 'number >= 0'],
   level: ['string.integer.parse', '|>', '0 <= number <= 255'],
   ratio: [['string.numeric.parse', '|', 'undefined'], '|', 'null'],
-  source: 'string.url.parse',
+  source: [['string', ':', (value) => (() => { try { const url = new URL(value); return !/^(?:https?|wss?|ftp|file):$/.test(url.protocol) || !/[% ]/.test(url.hostname); } catch { return false; } })()], '|>', 'string.url.parse'],
   started: 'string.date.iso.parse',
   finished: [['string.date.epoch.parse', '|', 'undefined'], '|', 'null'],
   settings: ['string.json.parse', '|>', ['string', '[]']],

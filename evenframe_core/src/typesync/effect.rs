@@ -1196,7 +1196,16 @@ fn text_pattern(source: &str, expectation: &str) -> Result<String> {
 /// parses it.
 fn from_text_schema(kind: TextFormKind) -> Result<String> {
     if kind == TextFormKind::Url {
-        return Ok("Schema.URL".to_owned());
+        let Some(JsCheck::Predicate(predicate)) = js_checks::string_check(&StringValidator::Url)?
+        else {
+            return Err(EvenframeError::config(
+                "the url check is a predicate".to_owned(),
+            ));
+        };
+        return Ok(format!(
+            "Schema.String.pipe(Schema.filter((value) => {predicate}, {{ message: () => {} }})).pipe(Schema.compose(Schema.URL))",
+            string_literal("must be a URL string")?
+        ));
     }
     if !kind.is_integer() {
         return Ok(format!(

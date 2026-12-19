@@ -19,6 +19,10 @@ import { validator as segmentValidator } from "./arktype_excludes.ts";
 import { Segment } from "./effect_excludes.ts";
 import { validator as folderValidator } from "./arktype_validator_messages.ts";
 import { Folder } from "./effect_validator_messages.ts";
+import { validator as registrationValidator } from "./arktype_validators.ts";
+import { Registration } from "./effect_validators.ts";
+import { validator as importValidator } from "./arktype_text_forms.ts";
+import { Import } from "./effect_text_forms.ts";
 import { Schema } from "effect";
 import { type } from "arktype";
 
@@ -477,6 +481,79 @@ const folderCases: Array<Case> = [
   },
 ];
 
+const registration = {
+  email: "ada@example.com",
+  username: "ada",
+  age: 30,
+  website: "https://example.com",
+};
+
+const importRecord = {
+  count: "1",
+  level: "5",
+  ratio: null,
+  source: "https://example.com",
+  started: "2024-02-29T10:15:30Z",
+  finished: null,
+  settings: "[]",
+  sizes: [],
+  totals: {},
+};
+
+const urlValues: Array<{ name: string; url: string; accepted: boolean }> = [
+  { name: "a standard https URL", url: "https://example.com", accepted: true },
+  {
+    name: "an https URL with spaces in the path",
+    url: "https://example.com/our main site",
+    accepted: true,
+  },
+  { name: "an IPv6 URL", url: "https://[::1]/", accepted: true },
+  {
+    name: "a file URL with an empty host and spaces in the path",
+    url: "file:///path with spaces",
+    accepted: true,
+  },
+  {
+    name: "a non-special URL with a percent-encoded opaque host",
+    url: "foo://our%20main%20site",
+    accepted: true,
+  },
+  { name: "a mailto URL", url: "mailto:user@example.com", accepted: true },
+  {
+    name: "an https URL with spaces in the host",
+    url: "https://our main site",
+    accepted: false,
+  },
+  {
+    name: "an https URL with percent-encoded spaces in the host",
+    url: "https://our%20main%20site",
+    accepted: false,
+  },
+  {
+    name: "a file URL with spaces in the host",
+    url: "file://our main site/path",
+    accepted: false,
+  },
+  {
+    name: "a non-special URL with raw spaces in the host",
+    url: "foo://our main site",
+    accepted: false,
+  },
+  { name: "a non-URL string", url: "not a url", accepted: false },
+];
+
+const registrationCases: Array<Case> = urlValues.map(({ name, url, accepted }) => ({
+  name: `website validator on ${name}`,
+  value: { ...registration, website: url },
+  accepted,
+}));
+
+const importCases: Array<Case> = urlValues.map(({ name, url, accepted }) => ({
+  name: `FromText<Url> on ${name}`,
+  value: { ...importRecord, source: url },
+  accepted,
+}));
+
 let failures = 0;
 const check = <Decoded, Encoded>(
   cases: Array<Case>,
@@ -531,6 +608,8 @@ check(shapeCases, (value) => tupleValidator.Shape(value), Shape);
 check(rangeCases, (value) => tupleValidator.Range(value), Range);
 check(segmentCases, (value) => segmentValidator.Segment(value), Segment);
 check(folderCases, (value) => folderValidator.Folder(value), Folder);
+check(registrationCases, (value) => registrationValidator.Registration(value), Registration);
+check(importCases, (value) => importValidator.Import(value), Import);
 console.log(
   failures === 0
     ? "all generated schema cases passed"
