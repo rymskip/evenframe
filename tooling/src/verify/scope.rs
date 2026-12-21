@@ -40,7 +40,6 @@ const RULES: &[(&str, &[Step])] = &[
     ("tooling/tests_macros/", &[Clippy, Tests]),
     ("tooling/src/generated.rs", &[Clippy, Tests, Generated]),
     ("tooling/src/", &[Clippy, Tests]),
-    (".agents/", &[]),
     (".changeset/", &[]),
     ("website/", &[]),
     ("AGENTS.md", &[]),
