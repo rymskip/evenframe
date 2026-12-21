@@ -319,7 +319,7 @@ fn a_dotenv_never_supplies_a_connection_argument() {
     // project's own reference stays unresolved.
     fs::write(root.join(".env"), "SURREALDB_DB=from_dotenv\n").unwrap();
     let mut transcript = run(root, &["schemasync", "diff"]);
-    // A passed flag outranks the config, so this run gets as far as signing in.
+    // A passed flag outranks the config, so this run gets as far as the credentials.
     transcript += &run(root, &["schemasync", "--database", "passed", "diff"]);
     assert_transcript(
         root,
