@@ -38,10 +38,11 @@ jobs:
                   cmd-format: pixi run {0}
                   save-if: ${{ github.ref == 'refs/heads/main' }}
 
+            # Going past a failure shows every step's result in one run.
             - name: Verify
               run: |
                   if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-                      pixi run verify --check
+                      pixi run verify --check --keep-going
                   else
-                      pixi run verify --check --full
+                      pixi run verify --check --keep-going --full
                   fi

@@ -150,7 +150,7 @@ outputs = [
 
 ## CI and Releases
 GitHub (`origin`) runs both workflows in `.github/workflows/`:
-- `ci.yml` runs `pixi run verify --check` on a pull request into main, and adds `--full` on a push to main and on a release tag. The build cache is saved from main only.
+- `ci.yml` runs `pixi run verify --check --keep-going` on a pull request into main, and adds `--full` on a push to main and on a release tag. The build cache is saved from main only.
 - `release.yml` publishes to crates.io when a `vX.Y.Z` tag is pushed. The tag has to be on main and name the version `pixi run bump` gave the published crates. It publishes every workspace crate without `publish = false` whose version crates.io lacks, so rerun it after a partial publish. It signs in by trusted publishing, which each crate's crates.io settings grant to `release.yml` in the `release` environment; a new crate's first version is published by hand.
 
 ## Changesets
