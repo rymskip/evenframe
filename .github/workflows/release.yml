@@ -1,0 +1,136 @@
+# A vX.Y.Z tag on main verifies the tree, then publishes every crate whose
+# version crates.io lacks, so rerunning after a partial publish finishes it.
+name: Release
+
+on:
+    push:
+        tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-${{ github.ref_name }}
+    cancel-in-progress: false
+
+# Naming bash turns on pipefail.
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    check:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+              with:
+                  pixi-version: v0.87.0
+                  locked: true
+
+            - name: The tag is on main
+              run: |
+                  if ! git merge-base --is-ancestor HEAD origin/main; then
+                      echo "::error::$GITHUB_REF_NAME is not on main; releases are tagged on main only."
+                      exit 1
+                  fi
+
+            - name: The tag names the version of every published crate
+              run: |
+                  versions="$(pixi run cargo metadata --no-deps --locked --format-version 1 \
+                      | jq -r '[.packages[] | select(.publish == null) | .version] | unique | join(" ")')"
+                  if [ "$GITHUB_REF_NAME" != "v$versions" ]; then
+                      echo "::error::Tag $GITHUB_REF_NAME does not match the published crates' version: $versions."
+                      exit 1
+                  fi
+
+    verify:
+        needs: check
+        uses: ./.github/workflows/ci.yml
+
+    # Compiling runs the dependencies' build scripts, so it stays out of the
+    # job that may publish.
+    package:
+        needs: check
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+              with:
+                  pixi-version: v0.87.0
+                  locked: true
+
+            - name: Build each crate from its package
+              run: |
+                  crates="$(pixi run cargo metadata --no-deps --locked --format-version 1 \
+                      | jq -r '[.packages[] | select(.publish == null) | "--package=" + .name] | join(" ")')"
+                  read -ra packages <<< "$crates"
+                  pixi run cargo package --locked "${packages[@]}"
+
+    publish:
+        needs: [verify, package]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        environment: release
+        permissions:
+            contents: read
+            # Trusted publishing trades this job's OIDC token for a short-lived
+            # crates.io token, so the repository stores no registry secret.
+            id-token: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            # The jobs that run build scripts can write to the cache, so this one
+            # installs from the hashes in pixi.lock.
+            - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+              with:
+                  pixi-version: v0.87.0
+                  locked: true
+                  cache: false
+
+            # A crate the index has never held fails here: trusted publishing
+            # cannot create one, so its first version is published by hand.
+            - name: List the crates crates.io lacks
+              id: crates
+              run: |
+                  version="${GITHUB_REF_NAME#v}"
+                  crates="$(pixi run cargo metadata --no-deps --locked --format-version 1 \
+                      | jq -r '.packages[] | select(.publish == null) | .name')"
+                  missing=()
+                  for crate in $crates; do
+                      published="$(curl -fsS --retry 3 --max-time 30 \
+                          "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate" \
+                          | jq -r --arg version "$version" 'select(.vers == $version) | .vers')"
+                      if [ -n "$published" ]; then
+                          echo "$crate $version is already on crates.io"
+                      else
+                          missing+=(-p "$crate")
+                      fi
+                  done
+                  echo "missing=${missing[*]}" >> "$GITHUB_OUTPUT"
+
+            - name: Authenticate to crates.io
+              id: auth
+              if: steps.crates.outputs.missing != ''
+              uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+            # The package job built these, and nothing may compile here.
+            - name: Publish
+              if: steps.crates.outputs.missing != ''
+              env:
+                  CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+                  MISSING: ${{ steps.crates.outputs.missing }}
+              run: |
+                  read -ra missing <<< "$MISSING"
+                  pixi run cargo publish --locked --no-verify "${missing[@]}"

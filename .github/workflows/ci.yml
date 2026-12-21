@@ -1,0 +1,47 @@
+# A pull request into main runs the `verify` steps its changes reach. A push to
+# main, and a tag through release.yml, run every step.
+name: CI
+
+on:
+    pull_request:
+        branches: [main]
+    push:
+        branches: [main]
+    workflow_call:
+
+permissions:
+    contents: read
+
+jobs:
+    verify:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 180
+        concurrency:
+            group: verify-${{ github.event.pull_request.number || github.ref }}
+            cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+        steps:
+            # `verify` finds what changed from where the branch left origin/main.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+              with:
+                  pixi-version: v0.87.0
+                  locked: true
+
+            # Pull requests read main's cache and leave none of their own, which
+            # would push main's out of the repository's cache quota.
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  cmd-format: pixi run {0}
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
+
+            - name: Verify
+              run: |
+                  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                      pixi run verify --check
+                  else
+                      pixi run verify --check --full
+                  fi
