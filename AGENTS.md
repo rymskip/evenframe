@@ -148,6 +148,11 @@ outputs = [
 - Commits: `type(scope): subject` in the imperative mood. Example: `fix(typesync): name each struct variant's fields after the variant`.
 - PRs: include a clear summary, linked issues, a "Verifications" section (commands run), and docs updates/screenshots where applicable. Ensure `fmt` + `clippy` + tests pass.
 
+## CI and Releases
+GitHub (`origin`) runs both workflows in `.github/workflows/`:
+- `ci.yml` runs `pixi run verify --check --keep-going` on a pull request into main, and adds `--full` on a push to main and on a release tag. The build cache is saved from main only.
+- `release.yml` publishes to crates.io when a `vX.Y.Z` tag is pushed. The tag has to be on main and name the version `pixi run bump` gave the published crates. It publishes every workspace crate without `publish = false` whose version crates.io lacks, so rerun it after a partial publish. It signs in by trusted publishing, which each crate's crates.io settings grant to `release.yml` in the `release` environment; a new crate's first version is published by hand.
+
 ## Changesets
 Every working branch records its changes under `.changeset/<branch>/`, the branch name used as the path (`.changeset/fix/cli-connection-env-fallback/`). Add an entry in the same commit as the change it describes, or right after, so the record never trails the branch.
 - One file per change, named `YYYY-MM-DD-HHMM-<slug>.md` from the commit's date.

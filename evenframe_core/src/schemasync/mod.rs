@@ -221,14 +221,14 @@ async fn open_database(
     trace!("Database namespace: {}", database.namespace);
     trace!("Database name: {}", database.database);
 
-    let db = http_client(&database.url).await?;
-    debug!("Created SurrealDB connection");
-
     let username = std::env::var("SURREALDB_USER")
         .map_err(|_| EvenframeError::EnvVarNotSet("SURREALDB_USER".to_string()))?;
     let password = std::env::var("SURREALDB_PASSWORD")
         .map_err(|_| EvenframeError::EnvVarNotSet("SURREALDB_PASSWORD".to_string()))?;
     debug!("Retrieved database credentials from environment");
+
+    let db = http_client(&database.url).await?;
+    debug!("Created SurrealDB connection");
 
     db.signin(Root { username, password }).await.map_err(|e| {
         EvenframeError::database(format!("There was a problem signing in as root: {e}"))

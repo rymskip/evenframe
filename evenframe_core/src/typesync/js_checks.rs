@@ -176,7 +176,12 @@ pub fn string_check(validator: &StringValidator) -> Result<Option<JsCheck>> {
         StringValidator::Semver => pattern(keywords::SEMVER),
         StringValidator::TrimPreformatted => pattern(&keywords::trimmed_pattern()),
         StringValidator::UpperPreformatted => pattern(keywords::UPPER),
-        StringValidator::Url => JsCheck::Predicate("URL.canParse(value)".to_owned()),
+        // Chromium's URL parser percent-encodes spaces in special-scheme hosts
+        // instead of rejecting them as forbidden code points per WHATWG §3.2.
+        StringValidator::Url => JsCheck::Predicate(
+            "(() => { try { const url = new URL(value); return !/^(?:https?|wss?|ftp|file):$/.test(url.protocol) || !/[% ]/.test(url.hostname); } catch { return false; } })()"
+                .to_owned(),
+        ),
         StringValidator::Uuid => pattern(keywords::UUID),
         StringValidator::UuidV1 => pattern(&keywords::uuid_version('1')),
         StringValidator::UuidV2 => pattern(&keywords::uuid_version('2')),
@@ -484,5 +489,23 @@ pub fn morph_expression(
                 ) => refuse("a list of strings, characters, integers or booleans"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JsCheck, string_check};
+    use crate::validator::StringValidator;
+
+    #[test]
+    fn url_check_rejects_percent_or_space_in_special_scheme_host() {
+        let Some(JsCheck::Predicate(predicate)) =
+            string_check(&StringValidator::Url).expect("url check builds")
+        else {
+            panic!("url check must be a predicate");
+        };
+        assert!(predicate.contains("new URL(value)"));
+        assert!(predicate.contains("/^(?:https?|wss?|ftp|file):$/.test(url.protocol)"));
+        assert!(predicate.contains("!/[% ]/.test(url.hostname)"));
     }
 }

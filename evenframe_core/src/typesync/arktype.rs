@@ -188,7 +188,16 @@ fn field_type_to_arktype(
                 format!("['string.integer.parse', '|>', '{min} <= number <= {max}']")
             }
             (TextFormKind::F32 | TextFormKind::F64, None) => "'string.numeric.parse'".to_owned(),
-            (TextFormKind::Url, None) => "'string.url.parse'".to_owned(),
+            (TextFormKind::Url, None) => {
+                let Some(JsCheck::Predicate(predicate)) =
+                    js_checks::string_check(&StringValidator::Url)?
+                else {
+                    return Err(EvenframeError::config(
+                        "the url check is a predicate".to_owned(),
+                    ));
+                };
+                format!("[['string', ':', (value) => {predicate}], '|>', 'string.url.parse']")
+            }
             (
                 TextFormKind::I8
                 | TextFormKind::I16
@@ -739,7 +748,11 @@ fn validated_arktype(
 }
 
 fn string_step(validator: &StringValidator) -> Result<Step> {
-    if let Some(keyword) = validator.arktype_keyword() {
+    // ArkType's `string.url` calls `URL.canParse`, which in Chromium accepts
+    // spaces in special-scheme hosts; fall through to `js_checks::string_check`.
+    if !matches!(validator, StringValidator::Url)
+        && let Some(keyword) = validator.arktype_keyword()
+    {
         return Ok(Step::Type(format!("'{keyword}'")));
     }
     Ok(match js_checks::string_check(validator)? {
